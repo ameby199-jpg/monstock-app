@@ -36,6 +36,7 @@ import com.monstock.app.model.OrderLine
 import com.monstock.app.model.Product
 import com.monstock.app.model.Sale
 import com.monstock.app.util.BackgroundPrefs
+import com.monstock.app.util.Brand
 import com.monstock.app.util.CardStylePrefs
 import com.monstock.app.util.CurrencyFormatter
 import com.monstock.app.util.EmployeeSession
@@ -533,7 +534,7 @@ class SellFragment : Fragment() {
                 val who = if (order.customerName.isNotBlank()) " ${order.customerName}" else ""
                 val dishes = order.items.joinToString(", ") { "${it.quantity} × ${it.productName}" }
                 val totalDue = CurrencyFormatter.format(order.items.sumOf { it.unitPrice * it.quantity })
-                val msg = "Bonjour$who 👋 Votre commande est prête ✅\n$dishes\n💰 Total à payer : $totalDue\nMerci de votre confiance !"
+                val msg = "Bonjour$who 👋 Votre commande chez ${Brand.NAME} est prête ✅\n$dishes\n💰 Total à payer : $totalDue\nMerci de votre confiance !"
                 if (digits.length >= 8) {
                     try {
                         startActivity(
@@ -712,7 +713,7 @@ class SellFragment : Fragment() {
                 .setPositiveButton("📲 WhatsApp") { _, _ ->
                     val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                         type = "text/plain"
-                        putExtra(android.content.Intent.EXTRA_TEXT, "🛒 Commandez en ligne ici : $link")
+                        putExtra(android.content.Intent.EXTRA_TEXT, "🍽️ ${Brand.NAME} : commandez en ligne ici 👉 $link")
                     }
                     startActivity(android.content.Intent.createChooser(send, "Envoyer le lien"))
                 }

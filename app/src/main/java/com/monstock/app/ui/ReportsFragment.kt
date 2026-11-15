@@ -24,6 +24,7 @@ import com.monstock.app.databinding.FragmentReportsBinding
 import com.monstock.app.databinding.ItemSaleBinding
 import com.monstock.app.model.Employee
 import com.monstock.app.model.IngredientHistoryEntry
+import com.monstock.app.model.Product
 import com.monstock.app.model.Sale
 import com.monstock.app.util.BackgroundPrefs
 import com.monstock.app.util.BiometricPrefs
@@ -51,6 +52,8 @@ class ReportsFragment : Fragment() {
     private val binding get() = _binding!!
     private var listener: ListenerRegistration? = null
     private var ingredientsListener: ListenerRegistration? = null
+    private var productsListener: ListenerRegistration? = null
+    private var latestProducts: List<Product> = emptyList()
     // Bénéfice "Aujourd'hui" = total BNF live de l'Inventaire (avant même de cliquer ⛓️), sur demande explicite.
     private var liveIngredientsChiffres: Double = 0.0
     private var latestSalesToday: List<Sale> = emptyList()
@@ -118,6 +121,8 @@ class ReportsFragment : Fragment() {
             binding.btnManageEmployees.setOnClickListener { showEmployeesDialog(repo) }
             binding.btnClientAnalysis.visibility = View.VISIBLE
             binding.btnClientAnalysis.setOnClickListener { requireSecureAccess { renderClientAnalysis() } }
+            binding.btnEstimatedProfit.visibility = View.VISIBLE
+            binding.btnEstimatedProfit.setOnClickListener { requireSecureAccess { showEstimatedProfitDialog() } }
             binding.btnHistoryReport.visibility = View.VISIBLE
             binding.btnHistoryReport.setOnClickListener { requireSecureAccess { showHistoryReportMenu() } }
         }
@@ -135,6 +140,7 @@ class ReportsFragment : Fragment() {
         }
 
         listener = repo.listenSales { sales -> allSales = sales; updateStats(sales) }
+        productsListener = repo.listenProducts { products -> latestProducts = products }
 
         repo.getIngredientHistory(
             onResult = { entries -> ingredientHistoryEntries = entries; renderProfits() },
@@ -237,6 +243,147 @@ class ReportsFragment : Fragment() {
         AlertDialog.Builder(requireContext())
             .setTitle("📊 Analyse clients")
             .setMessage(sb.toString())
+            .setPositiveButton("Fermer", null)
+            .show()
+    }
+
+    // ---------- Bénéfice estimé : ventes + prix d'achat du Stock (indépendant de l'Inventaire) ----------
+
+    private fun showEstimatedProfitDialog() {
+        val ctx = requireContext()
+        val density = resources.displayMetrics.density
+        val green = "#2E7D32"
+        val red = "#C62828"
+        val periods = listOf(
+            "Aujourd'hui" to latestSalesToday,
+            "Semaine" to latestSalesWeek,
+            "Mois" to latestSalesMonth,
+            "Tout" to allSales
+        )
+        var selected = 0
+        var render: () -> Unit = {}
+
+        fun card(): android.widget.LinearLayout = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (6 * density).toInt() }
+            setPadding((12 * density).toInt(), (10 * density).toInt(), (12 * density).toInt(), (10 * density).toInt())
+            setBackgroundColor(android.graphics.Color.parseColor("#F2F2F2"))
+        }
+        fun text(value: String, size: Float, color: String, bold: Boolean = false) =
+            android.widget.TextView(ctx).apply {
+                this.text = value
+                textSize = size
+                setTextColor(android.graphics.Color.parseColor(color))
+                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }
+
+        val root = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            val p = (16 * density).toInt()
+            setPadding(p, p, p, 0)
+        }
+        val tabsRow = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (10 * density).toInt() }
+        }
+        val body = android.widget.LinearLayout(ctx).apply { orientation = android.widget.LinearLayout.VERTICAL }
+
+        val tabViews = periods.mapIndexed { i, (label, _) ->
+            android.widget.TextView(ctx).apply {
+                this.text = label
+                textSize = 13f
+                gravity = android.view.Gravity.CENTER
+                setPadding(0, (8 * density).toInt(), 0, (8 * density).toInt())
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                ).apply { marginEnd = (4 * density).toInt() }
+                setOnClickListener { selected = i; render() }
+            }
+        }
+        tabViews.forEach { tabsRow.addView(it) }
+
+        render = {
+            tabViews.forEachIndexed { i, tv ->
+                val on = i == selected
+                tv.setBackgroundColor(android.graphics.Color.parseColor(if (on) "#37474F" else "#E0E0E0"))
+                tv.setTextColor(android.graphics.Color.parseColor(if (on) "#FFFFFF" else "#222222"))
+            }
+            body.removeAllViews()
+            val sales = periods[selected].second
+
+            // Résumé : chiffre d'affaires, coût d'achat des produits vendus, bénéfice estimé
+            val revenue = sales.sumOf { it.total }
+            val cost = sales.sumOf { it.costPrice * it.quantity }
+            val gain = profit(sales)
+            val summary = card()
+            if (sales.isEmpty()) {
+                summary.addView(text("Aucune vente sur cette période.", 14f, "#666666"))
+            } else {
+                summary.addView(text("Chiffre d'affaires : ${CurrencyFormatter.format(revenue)}", 14f, "#222222"))
+                summary.addView(text("Coût d'achat des produits vendus : ${CurrencyFormatter.format(cost)}", 14f, "#444444"))
+                summary.addView(text("💰 Bénéfice estimé : ${CurrencyFormatter.format(gain)}", 16f, if (gain >= 0) green else red, true))
+                val margin = if (revenue > 0) " • marge ${(gain / revenue * 100).toInt()} %" else ""
+                summary.addView(text("${sales.sumOf { it.quantity }} article(s) vendus$margin", 13f, "#666666"))
+            }
+            body.addView(summary)
+
+            // Détail : nombre vendu de chaque produit
+            if (sales.isNotEmpty()) {
+                val rows = sales.groupBy { it.productName.ifBlank { "(sans nom)" } }
+                    .map { (name, list) -> Triple(name, list.sumOf { it.quantity }, list) }
+                    .sortedByDescending { it.second }
+                body.addView(text("🧾 Détail par produit (${rows.size})", 14f, "#222222", true).apply {
+                    setPadding(0, (6 * density).toInt(), 0, (6 * density).toInt())
+                })
+                rows.forEach { (name, qty, list) ->
+                    val itemGain = profit(list)
+                    val c = card()
+                    c.addView(text(name, 14f, "#222222", true))
+                    c.addView(text("🔢 Vendus : $qty  •  CA : ${CurrencyFormatter.format(list.sumOf { it.total })}", 13f, "#444444"))
+                    c.addView(text("Bénéfice estimé : ${CurrencyFormatter.format(itemGain)}", 13f, if (itemGain >= 0) green else red, true))
+                    if (list.any { it.costPrice <= 0 }) {
+                        c.addView(text("⚠️ Prix d'achat manquant dans Stock : bénéfice trop élevé", 12f, "#EF6C00"))
+                    }
+                    body.addView(c)
+                }
+            }
+
+            // Stock restant : valeur actuelle
+            val inStock = latestProducts.filter { it.quantity > 0 }
+            if (inStock.isNotEmpty()) {
+                val stockCost = inStock.sumOf { it.costPrice * it.quantity }
+                val stockSale = inStock.sumOf { it.price * it.quantity }
+                val c = card()
+                c.addView(text("📦 Stock restant (valeur actuelle)", 14f, "#222222", true))
+                c.addView(text("Coût d'achat : ${CurrencyFormatter.format(stockCost)}", 13f, "#444444"))
+                c.addView(text("Valeur de vente : ${CurrencyFormatter.format(stockSale)}", 13f, "#444444"))
+                c.addView(text("Bénéfice potentiel : ${CurrencyFormatter.format(stockSale - stockCost)}", 13f, green, true))
+                val missing = inStock.count { it.costPrice <= 0 }
+                if (missing > 0) {
+                    c.addView(text("⚠️ $missing produit(s) sans prix d'achat dans Stock", 12f, "#EF6C00"))
+                }
+                body.addView(c)
+            }
+
+            body.addView(text(
+                "Calcul : (prix de vente − prix d'achat renseigné dans Stock) × quantités vendues. Ne dépend pas de l'Inventaire.",
+                12f, "#888888"
+            ).apply { setPadding(0, (4 * density).toInt(), 0, (12 * density).toInt()) })
+        }
+
+        root.addView(tabsRow)
+        root.addView(body)
+        render()
+        val scroll = android.widget.ScrollView(ctx).apply { addView(root) }
+        AlertDialog.Builder(ctx)
+            .setTitle("💰 Bénéfice estimé")
+            .setView(scroll)
             .setPositiveButton("Fermer", null)
             .show()
     }
@@ -770,6 +917,7 @@ class ReportsFragment : Fragment() {
         super.onDestroyView()
         listener?.remove()
         ingredientsListener?.remove()
+        productsListener?.remove()
         _binding = null
     }
 }

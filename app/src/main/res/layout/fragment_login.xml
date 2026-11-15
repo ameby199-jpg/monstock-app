@@ -11,6 +11,22 @@
         android:gravity="center"
         android:padding="32dp">
 
+        <ImageView
+            android:layout_width="96dp"
+            android:layout_height="96dp"
+            android:src="@drawable/ic_logo_luqman"
+            android:contentDescription="Chez Luqman" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="20dp"
+            android:text="Chez Luqman"
+            android:textSize="22sp"
+            android:textColor="#EF6C00"
+            android:textStyle="bold" />
+
         <TextView
             android:id="@+id/tvLoginTitle"
             android:layout_width="wrap_content"

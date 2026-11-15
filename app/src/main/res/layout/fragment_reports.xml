@@ -72,6 +72,17 @@
                 android:visibility="gone" />
 
             <TextView
+                android:id="@+id/btnEstimatedProfit"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="end"
+                android:text="💰 Bénéfice estimé (ventes &amp; stock)"
+                android:textColor="?attr/colorPrimary"
+                android:textSize="13sp"
+                android:padding="8dp"
+                android:visibility="gone" />
+
+            <TextView
                 android:id="@+id/btnResetReports"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
