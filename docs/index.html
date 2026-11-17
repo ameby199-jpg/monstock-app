@@ -62,6 +62,9 @@ input[type=text],input[type=tel],textarea{width:100%;padding:13px;border-radius:
 #track .due{font-weight:800;color:var(--accent);margin-top:6px}
 #track button{margin-top:8px;padding:8px 12px;border:0;border-radius:10px;background:var(--line);color:var(--text);font-weight:700}
 .comp{margin:4px 0 0}.comp summary{font-size:12px;color:var(--muted);cursor:pointer}.comp div{font-size:12px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
+#closedBanner{display:none;margin:10px 12px;padding:14px;border-radius:14px;background:#c6282822;border:2px solid #c62828;font-weight:700}
+#closedBanner .sub{font-weight:400;margin-top:4px;color:var(--text);white-space:pre-line}
+.card.out{opacity:.5}
 #paybox{display:none;margin-top:12px;padding:12px;border-radius:12px;border:1px dashed var(--accent);background:var(--card);font-size:15px}
 #paybox b{font-size:17px}
 #paybox button{margin:8px 8px 0 0;padding:10px 14px;border:0;border-radius:10px;background:var(--accent);color:#fff;font-weight:700;font-size:15px}
@@ -77,6 +80,7 @@ input[type=text],input[type=tel],textarea{width:100%;padding:13px;border-radius:
   </svg>
   <div><h1 id="title">Chez Luqman</h1><div class="sub">Choisissez vos plats puis envoyez votre commande</div></div>
 </header>
+<div id="closedBanner"></div>
 <div id="track"></div>
 <div id="content"><div class="msg">Chargement…</div></div>
 
@@ -129,6 +133,7 @@ if (!cfg.apiKey || cfg.apiKey === "A_REMPLIR") { show("Page pas encore configur�
 const db = getFirestore(initializeApp({ apiKey: cfg.apiKey, projectId: cfg.projectId, appId: cfg.appId }));
 let products = [];
 const cart = {};           // productId -> quantité
+let closed = false, closedMsg = "";
 const LS = { get(k){ try { return JSON.parse(localStorage.getItem(k) || "null"); } catch(e){ return null; } },
              set(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} },
              del(k){ try { localStorage.removeItem(k); } catch(e){} } };
@@ -235,18 +240,36 @@ onSnapshot(collection(db, "catalogs", pid, "products"), snap => {
   products = snap.docs.map(d => ({ id: d.id, ...d.data() }))
     .filter(p => (p.quantity || 0) > 0 && p.name)
     .sort((a, b) => a.name.localeCompare(b.name, "fr"));
-  Object.keys(cart).forEach(id => { const p = products.find(x => x.id === id); if (!p) delete cart[id]; else cart[id] = Math.min(cart[id], p.quantity); });
+  Object.keys(cart).forEach(id => { const p = products.find(x => x.id === id); if (!p || p.available === false) delete cart[id]; else cart[id] = Math.min(cart[id], p.quantity); });
   render();
 }, () => show("Impossible de charger les produits. Réessayez plus tard."));
 
+// Boutique ouverte / fermée (bouton dans l'app) : fermée = message d'excuse et commandes bloquées.
+function renderClosed(){
+  const b = $("closedBanner");
+  if (!closed) { b.style.display = "none"; return; }
+  b.innerHTML = "";
+  const t = document.createElement("div"); t.textContent = "🔴 Fermé pour le moment";
+  const m = document.createElement("div"); m.className = "sub";
+  m.textContent = closedMsg || "Désolé 🙏 nous ne prenons pas de commandes pour le moment. Merci de votre compréhension !";
+  b.append(t, m); b.style.display = "block";
+}
+onSnapshot(doc(db, "catalogs", pid, "config", "shop"), snap => {
+  const d = snap.exists() ? snap.data() : {};
+  closed = d.open === false; closedMsg = typeof d.message === "string" ? d.message : "";
+  if (closed) { Object.keys(cart).forEach(k => delete cart[k]); $("sheet").style.display = "none"; }
+  renderClosed(); render();
+}, () => {});
+
 function card(p){
-  const c = document.createElement("div"); c.className = "card";
+  const out = p.available === false;
+  const c = document.createElement("div"); c.className = "card" + (out ? " out" : "");
   const photo = typeof p.photoBase64 === "string" && /^[A-Za-z0-9+\/=\s]+$/.test(p.photoBase64) && p.photoBase64.length > 100;
   if (photo) { const i = document.createElement("img"); i.alt = ""; i.loading = "lazy"; i.src = "data:image/jpeg;base64," + p.photoBase64.replace(/\s/g, ""); c.appendChild(i); }
   else { const n = document.createElement("div"); n.className = "noimg"; n.textContent = "🍽️"; c.appendChild(n); }
   const info = document.createElement("div"); info.className = "info";
   const nm = document.createElement("div"); nm.className = "name"; nm.textContent = p.name;
-  const pr = document.createElement("div"); pr.className = "price"; pr.textContent = fmt(p.price || 0);
+  const pr = document.createElement("div"); pr.className = "price"; pr.textContent = out ? "⛔ Rupture" : fmt(p.price || 0);
   info.append(nm, pr);
   if (typeof p.composants === "string" && p.composants.trim()) {
     const d = document.createElement("details"); d.className = "comp";
@@ -258,8 +281,8 @@ function card(p){
   const minus = document.createElement("button"); minus.textContent = "−";
   const qty = document.createElement("span"); qty.textContent = cart[p.id] || 0;
   const plus = document.createElement("button"); plus.textContent = "+";
-  minus.disabled = !(cart[p.id] > 0);
-  plus.disabled = (cart[p.id] || 0) >= Math.min(p.quantity, 99);
+  minus.disabled = out || !(cart[p.id] > 0);
+  plus.disabled = out || closed || (cart[p.id] || 0) >= Math.min(p.quantity, 99);
   minus.onclick = () => { cart[p.id] = (cart[p.id] || 0) - 1; if (cart[p.id] <= 0) delete cart[p.id]; render(); };
   plus.onclick = () => { cart[p.id] = (cart[p.id] || 0) + 1; render(); };
   st.append(minus, qty, plus);
@@ -290,12 +313,13 @@ function render(){
     section("🧩 Suppléments & boissons", products.filter(p => p.isDerived));
   }
   const { n, t } = totals();
-  $("bar").style.display = n ? "block" : "none";
+  $("bar").style.display = (n && !closed) ? "block" : "none";
   $("openCart").textContent = "🛒 Voir ma commande (" + n + ") · " + fmt(t);
   window.scrollTo(0, y);
 }
 
 $("openCart").onclick = () => {
+  if (closed) return;
   const r = $("recap"); r.innerHTML = "";
   for (const [id, q] of Object.entries(cart)) {
     const p = products.find(x => x.id === id); if (!p) continue;
@@ -313,6 +337,7 @@ $("openCart").onclick = () => {
 $("closeCart").onclick = () => { $("sheet").style.display = "none"; };
 
 $("send").onclick = async () => {
+  if (closed) { $("err").textContent = "La boutique est fermée pour le moment."; return; }
   const name = $("name").value.trim();
   const phone = normPhone($("phone").value);
   const digits = phone;

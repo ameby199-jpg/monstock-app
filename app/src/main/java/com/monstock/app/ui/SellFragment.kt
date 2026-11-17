@@ -31,6 +31,7 @@ import com.monstock.app.databinding.DialogThemePickerBinding
 import com.monstock.app.databinding.FragmentSellBinding
 import com.monstock.app.OnlineOrderService
 import com.monstock.app.model.OnlineOrder
+import com.monstock.app.model.clientKey
 import com.monstock.app.model.Order
 import com.monstock.app.model.OrderLine
 import com.monstock.app.model.Product
@@ -65,6 +66,11 @@ class SellFragment : Fragment() {
     private var onlineListener: ListenerRegistration? = null
     private var latestOnline: List<OnlineOrder> = emptyList()
     private val importingOnline = mutableSetOf<String>()
+    private var clientsListener: ListenerRegistration? = null
+    private var configListener: ListenerRegistration? = null
+    private var blockedKeys: Set<String> = emptySet()
+    private var shopOpen = true
+    private var shopMessage = ""
 
     // Index alphabétique : (lettre, position du premier produit de cette lettre dans la grille affichée).
     private var alphaPositions: List<Pair<String, Int>> = emptyList()
@@ -113,7 +119,13 @@ class SellFragment : Fragment() {
         binding.btnValidateCart.setOnClickListener { showCartDialog() }
         updateCartButton()
 
-        adapter = SellProductAdapter(emptyList()) { showSellDialog(it) }
+        adapter = SellProductAdapter(emptyList()) { product ->
+            if (!product.available) {
+                android.widget.Toast.makeText(requireContext(), "⛔ ${product.name} est en rupture", android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                showSellDialog(product)
+            }
+        }
         binding.recyclerView.layoutManager = GridLayoutManager(requireContext(), 2)
         binding.recyclerView.adapter = adapter
         setupAlphaIndexTouch()
@@ -122,6 +134,10 @@ class SellFragment : Fragment() {
             latestProducts = products
             refreshList()
             publicId?.let { repo.syncCatalog(it, products) }
+            processOnlineOrders()
+        }
+        clientsListener = repo.listenClients { list ->
+            blockedKeys = list.filter { it.blocked }.map { clientKey(it.phone) }.filter { it.isNotBlank() }.toSet()
             processOnlineOrders()
         }
         repo.getPublicId { pid -> if (pid != null && _binding != null) startOnlineOrders(pid) }
@@ -286,7 +302,7 @@ class SellFragment : Fragment() {
         // Tous les articles ajoutables en plus du produit principal : dérivés ET produits normaux,
         // rangés dans deux onglets (🧩 Dérivés / 🛍️ Produits), avec les mêmes quantités partagées.
         val derivedProducts = latestProducts
-            .filter { it.quantity > 0 && it.id != product.id }
+            .filter { it.quantity > 0 && it.available && it.id != product.id }
             .sortedBy { it.name.lowercase() }
         var showDerivedTab = true
 
@@ -610,6 +626,11 @@ class SellFragment : Fragment() {
             latestOnline = list
             processOnlineOrders()
         }
+        configListener?.remove()
+        configListener = repo.listenShopConfig(pid) { cfg ->
+            shopOpen = cfg.open
+            if (cfg.message.isNotBlank()) shopMessage = cfg.message
+        }
         // Notifications même app fermée : service d'arrière-plan (sauf si l'utilisateur l'a arrêté).
         requestNotifPermissionIfNeeded()
         context?.let { OnlineOrderService.start(it.applicationContext, pid, false) }
@@ -623,6 +644,53 @@ class SellFragment : Fragment() {
         ) {
             askNotifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    private fun showOpenCloseDialog() {
+        val act = activity ?: return
+        val pid = publicId
+        if (pid == null) {
+            android.widget.Toast.makeText(act, "Active d'abord « 🌐 Commandes en ligne » dans les Réglages.", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        val defaultMessage = "Bonjour 👋 Désolé 🙏 ${Brand.NAME} est fermé pour le moment et ne prend pas de commandes. Merci de votre compréhension, à très bientôt !"
+        val input = android.widget.EditText(act).apply {
+            setText(shopMessage.ifBlank { defaultMessage })
+            minLines = 3
+            gravity = android.view.Gravity.TOP
+        }
+        val density = act.resources.displayMetrics.density
+        val box = android.widget.FrameLayout(act).apply {
+            setPadding((20 * density).toInt(), (8 * density).toInt(), (20 * density).toInt(), 0)
+            addView(input)
+        }
+        AlertDialog.Builder(act)
+            .setTitle(if (shopOpen) "🟢 Boutique ouverte" else "🔴 Boutique fermée")
+            .setMessage("Message d'excuse affiché aux clients (page de commande) :")
+            .setView(box)
+            .setPositiveButton(if (shopOpen) "🔴 Fermer" else "🟢 Rouvrir") { _, _ ->
+                val msg = input.text.toString().trim().ifBlank { defaultMessage }
+                val newOpen = !shopOpen
+                repo.setShopConfig(pid, newOpen, msg) { err ->
+                    android.widget.Toast.makeText(act, err, android.widget.Toast.LENGTH_LONG).show()
+                }
+                shopOpen = newOpen
+                shopMessage = msg
+                android.widget.Toast.makeText(
+                    act,
+                    if (newOpen) "🟢 Boutique rouverte : les clients peuvent commander" else "🔴 Boutique fermée : les clients voient ton message",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+            .setNeutralButton("📲 WhatsApp") { _, _ ->
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_TEXT, input.text.toString().trim().ifBlank { defaultMessage })
+                }
+                startActivity(android.content.Intent.createChooser(send, "Envoyer le message d'excuse"))
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
     }
 
     private fun showSecureLoginDialog() {
@@ -674,6 +742,11 @@ class SellFragment : Fragment() {
         val pid = publicId ?: return
         if (latestProducts.isEmpty()) return
         latestOnline.forEach { online ->
+            // Client bloqué : sa commande est refusée automatiquement.
+            if (online.phone.isNotBlank() && clientKey(online.phone) in blockedKeys) {
+                if (importingOnline.add(online.id)) repo.rejectOnlineOrder(pid, online)
+                return@forEach
+            }
             if (importingOnline.add(online.id)) {
                 repo.importOnlineOrder(pid, online, latestProducts) { ok ->
                     importingOnline.remove(online.id)
@@ -735,6 +808,11 @@ class SellFragment : Fragment() {
             .setNegativeButton("Fermer", null)
             .create()
 
+        dialogBinding.optOpenClose.text = if (shopOpen) "🟢  Boutique ouverte (toucher pour fermer)" else "🔴  Boutique fermée (toucher pour rouvrir)"
+        dialogBinding.optOpenClose.setOnClickListener {
+            dialog.dismiss()
+            showOpenCloseDialog()
+        }
         dialogBinding.optSecureLogin.setOnClickListener {
             dialog.dismiss()
             showSecureLoginDialog()
@@ -856,6 +934,10 @@ class SellFragment : Fragment() {
         ordersListener?.remove()
         onlineListener?.remove()
         onlineListener = null
+        clientsListener?.remove()
+        clientsListener = null
+        configListener?.remove()
+        configListener = null
         ordersDialogAdapter = null
         _binding = null
     }

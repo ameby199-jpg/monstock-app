@@ -23,7 +23,9 @@ import com.monstock.app.databinding.DialogEmployeesBinding
 import com.monstock.app.databinding.FragmentReportsBinding
 import com.monstock.app.databinding.ItemSaleBinding
 import com.monstock.app.model.Employee
+import com.monstock.app.model.Client
 import com.monstock.app.model.IngredientHistoryEntry
+import com.monstock.app.model.clientKey
 import com.monstock.app.model.Product
 import com.monstock.app.model.Sale
 import com.monstock.app.util.BackgroundPrefs
@@ -46,6 +48,16 @@ private data class PeriodStats(
     val net: Double get() = profit - expenses
 }
 
+/** Statistiques d'un client, calculées sur les ventes (commandes en ligne : nom + téléphone). */
+private class ClientStat(val key: String, var name: String, var phone: String) {
+    val orderIds = HashSet<Long>()
+    var total = 0.0
+    var last = 0L
+    val products = HashMap<String, Long>()
+    var note = ""
+    var blocked = false
+}
+
 class ReportsFragment : Fragment() {
 
     private var _binding: FragmentReportsBinding? = null
@@ -53,6 +65,9 @@ class ReportsFragment : Fragment() {
     private var listener: ListenerRegistration? = null
     private var ingredientsListener: ListenerRegistration? = null
     private var productsListener: ListenerRegistration? = null
+    private var clientsListener: ListenerRegistration? = null
+    private var latestClients: List<Client> = emptyList()
+    private var clientsRender: (() -> Unit)? = null
     private var latestProducts: List<Product> = emptyList()
     // Bénéfice "Aujourd'hui" = total BNF live de l'Inventaire (avant même de cliquer ⛓️), sur demande explicite.
     private var liveIngredientsChiffres: Double = 0.0
@@ -116,16 +131,7 @@ class ReportsFragment : Fragment() {
         binding.btnEndDay.setOnClickListener { showEndDayConfirmation() }
 
         binding.btnLogout.setOnClickListener { logout() }
-        if (EmployeeSession.isResponsable(requireContext())) {
-            binding.btnManageEmployees.visibility = View.VISIBLE
-            binding.btnManageEmployees.setOnClickListener { showEmployeesDialog(repo) }
-            binding.btnClientAnalysis.visibility = View.VISIBLE
-            binding.btnClientAnalysis.setOnClickListener { requireSecureAccess { renderClientAnalysis() } }
-            binding.btnEstimatedProfit.visibility = View.VISIBLE
-            binding.btnEstimatedProfit.setOnClickListener { requireSecureAccess { showEstimatedProfitDialog() } }
-            binding.btnHistoryReport.visibility = View.VISIBLE
-            binding.btnHistoryReport.setOnClickListener { requireSecureAccess { showHistoryReportMenu() } }
-        }
+        binding.btnAdmin.setOnClickListener { requireAdminAccess { showAdminMenu(repo) } }
 
         val profitClick = View.OnClickListener { toggleProfitVisibility() }
         binding.tvTodayProfit.setOnClickListener(profitClick)
@@ -141,6 +147,7 @@ class ReportsFragment : Fragment() {
 
         listener = repo.listenSales { sales -> allSales = sales; updateStats(sales) }
         productsListener = repo.listenProducts { products -> latestProducts = products }
+        clientsListener = repo.listenClients { list -> latestClients = list; clientsRender?.invoke() }
 
         repo.getIngredientHistory(
             onResult = { entries -> ingredientHistoryEntries = entries; renderProfits() },
@@ -244,6 +251,227 @@ class ReportsFragment : Fragment() {
             .setTitle("📊 Analyse clients")
             .setMessage(sb.toString())
             .setPositiveButton("Fermer", null)
+            .show()
+    }
+
+    // ---------- Menu Admin (protégé par l'empreinte digitale, ou le code) ----------
+
+    /** Empreinte directe si elle est activée sur cet appareil ; sinon (ou via « Utiliser le code ») le code. */
+    private fun requireAdminAccess(onGranted: () -> Unit) {
+        val ctx = requireContext()
+        val canBiometric = BiometricPrefs.getBiometricEmployee(ctx) != null &&
+            BiometricManager.from(ctx).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
+        if (!canBiometric) {
+            requireSecureAccess(onGranted)
+            return
+        }
+        val prompt = BiometricPrompt(
+            this, ContextCompat.getMainExecutor(ctx),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    onGranted()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON) requireSecureAccess(onGranted)
+                }
+            }
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("🪪 Admin")
+            .setSubtitle("Confirme ton empreinte digitale")
+            .setNegativeButtonText("Utiliser le code")
+            .build()
+        prompt.authenticate(info)
+    }
+
+    private fun showAdminMenu(repo: FirebaseRepo) {
+        val responsable = EmployeeSession.isResponsable(requireContext())
+        val entries = mutableListOf<Pair<String, () -> Unit>>()
+        if (responsable) {
+            entries.add("📊 Analyse clients" to { renderClientAnalysis() })
+            entries.add("👤 Gérer les clients" to { showClientsDialog(repo) })
+            entries.add("👥 Employés" to { showEmployeesDialog(repo) })
+            entries.add("📈 Rapport historique (bénéfices, dépenses)" to { showHistoryReportMenu() })
+            entries.add("💰 Bénéfice estimé (ventes & stock)" to { showEstimatedProfitDialog() })
+        }
+        entries.add("🗑 Réinitialiser les rapports" to { resetReports(repo) })
+        AlertDialog.Builder(requireContext())
+            .setTitle("🪪 Admin")
+            .setItems(entries.map { it.first }.toTypedArray()) { _, i -> entries[i].second() }
+            .setNegativeButton("Fermer", null)
+            .show()
+    }
+
+    private fun resetReports(repo: FirebaseRepo) {
+        com.monstock.app.util.DeleteGuard.confirmDelete(requireContext(), "tout l'historique des ventes") {
+            repo.resetSales(
+                onError = { msg ->
+                    android.widget.Toast.makeText(requireContext(), msg, android.widget.Toast.LENGTH_LONG).show()
+                },
+                onSuccess = {
+                    android.widget.Toast.makeText(requireContext(), "✅ Rapports réinitialisés", android.widget.Toast.LENGTH_LONG).show()
+                }
+            )
+        }
+    }
+
+    // ---------- Gérer les clients ----------
+
+    private fun showClientsDialog(repo: FirebaseRepo) {
+        val ctx = requireContext()
+        val density = resources.displayMetrics.density
+        val dateFmt = SimpleDateFormat("dd/MM/yyyy", Locale.FRENCH)
+        val green = "#2E7D32"
+
+        val search = android.widget.EditText(ctx).apply {
+            hint = "🔎 Chercher un client"
+            setSingleLine()
+        }
+        val list = android.widget.LinearLayout(ctx).apply { orientation = android.widget.LinearLayout.VERTICAL }
+        val root = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            val p = (16 * density).toInt()
+            setPadding(p, p, p, 0)
+            addView(search)
+            addView(list)
+        }
+
+        fun buildStats(): List<ClientStat> {
+            val stats = LinkedHashMap<String, ClientStat>()
+            allSales.filter { it.customerPhone.isNotBlank() || it.customerName.isNotBlank() }.forEach { s ->
+                val key = clientKey(s.customerPhone).ifBlank { "nom_" + s.customerName.lowercase().replace("/", "_") }
+                val st = stats.getOrPut(key) { ClientStat(key, s.customerName, s.customerPhone) }
+                if (s.customerName.isNotBlank()) st.name = s.customerName
+                if (s.customerPhone.isNotBlank()) st.phone = s.customerPhone
+                st.orderIds.add(if (s.orderTimestamp > 0) s.orderTimestamp else s.timestamp)
+                st.total += s.total
+                if (s.timestamp > st.last) st.last = s.timestamp
+                st.products[s.productName] = (st.products[s.productName] ?: 0L) + s.quantity
+            }
+            latestClients.forEach { c ->
+                val st = stats.getOrPut(c.id) { ClientStat(c.id, c.name, c.phone) }
+                if (c.name.isNotBlank()) st.name = c.name
+                if (c.phone.isNotBlank()) st.phone = c.phone
+                st.note = c.note
+                st.blocked = c.blocked
+            }
+            return stats.values.sortedByDescending { it.total }
+        }
+
+        fun saveFrom(st: ClientStat, note: String = st.note, blocked: Boolean = st.blocked) {
+            repo.saveClient(Client(id = st.key, name = st.name, phone = st.phone, note = note, blocked = blocked)) { msg ->
+                android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+
+        fun showActions(st: ClientStat) {
+            val digits = st.phone.filter { it.isDigit() }
+            val labels = mutableListOf("📲 Écrire sur WhatsApp", "📞 Appeler", "📝 Note")
+            labels.add(if (st.blocked) "✅ Débloquer" else "🚫 Bloquer (ses commandes seront refusées)")
+            labels.add("🗑 Retirer la note et le blocage")
+            AlertDialog.Builder(ctx)
+                .setTitle(st.name.ifBlank { st.phone.ifBlank { "Client" } })
+                .setItems(labels.toTypedArray()) { _, i ->
+                    when (i) {
+                        0 -> if (digits.length >= 8) {
+                            try {
+                                startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits")))
+                            } catch (e: Exception) { /* WhatsApp introuvable */ }
+                        } else android.widget.Toast.makeText(ctx, "Pas de numéro pour ce client", android.widget.Toast.LENGTH_SHORT).show()
+                        1 -> if (digits.length >= 8) {
+                            try {
+                                startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL, Uri.parse("tel:+$digits")))
+                            } catch (e: Exception) { /* pas d'application d'appel */ }
+                        } else android.widget.Toast.makeText(ctx, "Pas de numéro pour ce client", android.widget.Toast.LENGTH_SHORT).show()
+                        2 -> {
+                            val input = android.widget.EditText(ctx).apply { setText(st.note); minLines = 2 }
+                            val box = android.widget.FrameLayout(ctx).apply {
+                                setPadding((20 * density).toInt(), (8 * density).toInt(), (20 * density).toInt(), 0)
+                                addView(input)
+                            }
+                            AlertDialog.Builder(ctx)
+                                .setTitle("📝 Note sur ${st.name.ifBlank { "ce client" }}")
+                                .setView(box)
+                                .setPositiveButton("Enregistrer") { _, _ -> saveFrom(st, note = input.text.toString().trim()) }
+                                .setNegativeButton("Annuler", null)
+                                .show()
+                        }
+                        3 -> saveFrom(st, blocked = !st.blocked)
+                        4 -> repo.deleteClient(st.key)
+                    }
+                }
+                .setNegativeButton("Fermer", null)
+                .show()
+        }
+
+        fun render() {
+            list.removeAllViews()
+            val q = search.text.toString().trim().lowercase()
+            val all = buildStats()
+            val shown = all.filter { q.isBlank() || it.name.lowercase().contains(q) || it.phone.contains(q) }
+            if (shown.isEmpty()) {
+                list.addView(android.widget.TextView(ctx).apply {
+                    text = if (all.isEmpty()) "Pas encore de clients : ils apparaissent ici dès qu'une commande en ligne est prise." else "Aucun résultat."
+                    setTextColor(android.graphics.Color.parseColor("#666666"))
+                    setPadding(0, (12 * density).toInt(), 0, (12 * density).toInt())
+                })
+                return
+            }
+            list.addView(android.widget.TextView(ctx).apply {
+                text = "${shown.size} client(s)"
+                textSize = 12f
+                setTextColor(android.graphics.Color.parseColor("#666666"))
+                setPadding(0, (8 * density).toInt(), 0, (4 * density).toInt())
+            })
+            shown.forEach { st ->
+                val card = android.widget.LinearLayout(ctx).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    layoutParams = android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = (6 * density).toInt() }
+                    setPadding((12 * density).toInt(), (10 * density).toInt(), (12 * density).toInt(), (10 * density).toInt())
+                    setBackgroundColor(android.graphics.Color.parseColor(if (st.blocked) "#FFEBEE" else "#F2F2F2"))
+                    setOnClickListener { showActions(st) }
+                }
+                fun line(value: String, size: Float, color: String, bold: Boolean = false) {
+                    card.addView(android.widget.TextView(ctx).apply {
+                        text = value
+                        textSize = size
+                        setTextColor(android.graphics.Color.parseColor(color))
+                        if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    })
+                }
+                line((if (st.blocked) "🚫 " else "👤 ") + st.name.ifBlank { "(sans nom)" }, 15f, "#222222", true)
+                if (st.phone.isNotBlank()) line("📞 ${st.phone}", 13f, "#444444")
+                if (st.orderIds.isNotEmpty()) {
+                    line(
+                        "🧾 ${st.orderIds.size} commande(s)  •  💰 ${CurrencyFormatter.format(st.total)}  •  dernière : ${dateFmt.format(Date(st.last))}",
+                        13f, green, true
+                    )
+                    val fav = st.products.entries.sortedByDescending { it.value }.take(2).joinToString(", ") { "${it.key} (${it.value})" }
+                    if (fav.isNotBlank()) line("Préférés : $fav", 12f, "#666666")
+                }
+                if (st.note.isNotBlank()) line("📝 ${st.note}", 12f, "#EF6C00")
+                if (st.blocked) line("Bloqué : ses commandes en ligne sont refusées.", 12f, "#C62828")
+                list.addView(card)
+            }
+        }
+
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { render() }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+        clientsRender = { render() }
+        render()
+        val scroll = android.widget.ScrollView(ctx).apply { addView(root) }
+        AlertDialog.Builder(ctx)
+            .setTitle("👤 Gérer les clients")
+            .setView(scroll)
+            .setPositiveButton("Fermer", null)
+            .setOnDismissListener { clientsRender = null }
             .show()
     }
 
@@ -918,6 +1146,8 @@ class ReportsFragment : Fragment() {
         listener?.remove()
         ingredientsListener?.remove()
         productsListener?.remove()
+        clientsListener?.remove()
+        clientsRender = null
         _binding = null
     }
 }

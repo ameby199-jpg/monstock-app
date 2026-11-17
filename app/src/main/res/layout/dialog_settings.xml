@@ -77,4 +77,12 @@
         android:textSize="16sp"
         android:padding="16dp" />
 
+    <TextView
+        android:id="@+id/optOpenClose"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="🟢  Boutique ouverte"
+        android:textSize="16sp"
+        android:padding="16dp" />
+
 </LinearLayout>

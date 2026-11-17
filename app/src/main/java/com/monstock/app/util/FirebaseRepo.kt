@@ -11,7 +11,9 @@ import com.monstock.app.model.ExpenseNote
 import com.monstock.app.model.Ingredient
 import com.monstock.app.model.IngredientHistoryEntry
 import com.monstock.app.model.IngredientHistoryItem
+import com.monstock.app.model.Client
 import com.monstock.app.model.OnlineOrder
+import com.monstock.app.model.ShopConfig
 import com.monstock.app.model.OnlineOrderLine
 import com.monstock.app.model.Order
 import com.monstock.app.model.OrderLine
@@ -53,6 +55,7 @@ class FirebaseRepo(private val shopCode: String) {
                         photoBase64 = d.getString("photoBase64") ?: "",
                         composants = d.getString("composants") ?: "",
                         isDerived = d.getBoolean("isDerived") ?: false,
+                        available = d.getBoolean("available") ?: true,
                         ownerId = shopCode
                     )
                 }
@@ -137,6 +140,13 @@ class FirebaseRepo(private val shopCode: String) {
     fun updateProductComposants(productId: String, composants: String, onError: (String) -> Unit = {}) {
         shopDoc().collection("products").document(productId)
             .update("composants", composants)
+            .addOnFailureListener { e -> onError(e.localizedMessage ?: "Échec de la mise à jour") }
+    }
+
+    /** Bouton RUPTURE / DISPO dans Stock : cache le produit à la vente (Accueil) et en ligne. */
+    fun setProductAvailable(productId: String, available: Boolean, onError: (String) -> Unit = {}) {
+        shopDoc().collection("products").document(productId)
+            .update("available", available)
             .addOnFailureListener { e -> onError(e.localizedMessage ?: "Échec de la mise à jour") }
     }
 
@@ -372,7 +382,7 @@ class FirebaseRepo(private val shopCode: String) {
     fun syncCatalog(pid: String, products: List<Product>) {
         val col = catalogDoc(pid).collection("products")
         products.forEach { p ->
-            val hash = listOf(p.name, p.price, p.quantity, p.isDerived, p.photoBase64.length, p.photoBase64.hashCode(), p.composants).hashCode()
+            val hash = listOf(p.name, p.price, p.quantity, p.isDerived, p.photoBase64.length, p.photoBase64.hashCode(), p.composants, p.available).hashCode()
             if (syncedHashes[p.id] != hash) {
                 syncedHashes[p.id] = hash
                 col.document(p.id).set(
@@ -382,6 +392,7 @@ class FirebaseRepo(private val shopCode: String) {
                         "quantity" to p.quantity,
                         "isDerived" to p.isDerived,
                         "composants" to p.composants,
+                        "available" to p.available,
                         "photoBase64" to p.photoBase64
                     )
                 ).addOnFailureListener { syncedHashes.remove(p.id) }
@@ -496,6 +507,58 @@ class FirebaseRepo(private val shopCode: String) {
     fun markOrderReady(order: Order) {
         setOnlineStatus(order, "ready")
         shopDoc().collection("orders").document(order.id).update("ready", true)
+    }
+
+
+    // ---------- Boutique ouverte / fermée (page de commande) ----------
+
+    fun listenShopConfig(pid: String, onChange: (ShopConfig) -> Unit): ListenerRegistration {
+        return catalogDoc(pid).collection("config").document("shop")
+            .addSnapshotListener { snap, error ->
+                if (error != null || snap == null) return@addSnapshotListener
+                onChange(ShopConfig(open = snap.getBoolean("open") ?: true, message = snap.getString("message") ?: ""))
+            }
+    }
+
+    fun setShopConfig(pid: String, open: Boolean, message: String, onError: (String) -> Unit = {}) {
+        catalogDoc(pid).collection("config").document("shop")
+            .set(hashMapOf("open" to open, "message" to message, "updatedAt" to System.currentTimeMillis()))
+            .addOnFailureListener { e -> onError(e.localizedMessage ?: "Échec de la mise à jour") }
+    }
+
+    // ---------- Clients ----------
+
+    fun listenClients(onChange: (List<Client>) -> Unit): ListenerRegistration {
+        return shopDoc().collection("clients")
+            .addSnapshotListener { snap, error ->
+                if (error != null || snap == null) return@addSnapshotListener
+                onChange(snap.documents.map { d ->
+                    Client(
+                        id = d.id,
+                        name = d.getString("name") ?: "",
+                        phone = d.getString("phone") ?: "",
+                        note = d.getString("note") ?: "",
+                        blocked = d.getBoolean("blocked") ?: false
+                    )
+                })
+            }
+    }
+
+    fun saveClient(client: Client, onError: (String) -> Unit = {}) {
+        shopDoc().collection("clients").document(client.id)
+            .set(hashMapOf("name" to client.name, "phone" to client.phone, "note" to client.note, "blocked" to client.blocked))
+            .addOnFailureListener { e -> onError(e.localizedMessage ?: "Échec de l'enregistrement") }
+    }
+
+    fun deleteClient(id: String) {
+        shopDoc().collection("clients").document(id).delete()
+    }
+
+    /** Commande d'un client bloqué : refusée, le client voit « Annulée » sur sa page. */
+    fun rejectOnlineOrder(pid: String, online: OnlineOrder) {
+        catalogDoc(pid).collection("status").document(online.id)
+            .set(hashMapOf("state" to "cancelled", "updatedAt" to System.currentTimeMillis()))
+        catalogDoc(pid).collection("orders").document(online.id).delete()
     }
 
     // ---------- Ingrédients / matières premières ----------

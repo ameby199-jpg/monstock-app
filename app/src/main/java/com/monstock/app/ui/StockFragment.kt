@@ -109,7 +109,16 @@ class StockFragment : Fragment() {
 
         adapter = ProductAdapter(
             items = emptyList(),
-            onSell = { showSellDialog(it) },
+            onSell = { p ->
+                repo.setProductAvailable(p.id, !p.available) { msg ->
+                    android.widget.Toast.makeText(requireContext(), msg, android.widget.Toast.LENGTH_LONG).show()
+                }
+                android.widget.Toast.makeText(
+                    requireContext(),
+                    if (p.available) "⛔ ${p.name} : rupture (indisponible en caisse et en ligne)" else "✅ ${p.name} : de nouveau disponible",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            },
             onDelete = { product ->
                 com.monstock.app.util.DeleteGuard.confirmDelete(requireContext(), product.name) {
                     repo.deleteProduct(product.id) { msg ->

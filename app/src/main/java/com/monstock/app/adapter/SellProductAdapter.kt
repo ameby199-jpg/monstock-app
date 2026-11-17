@@ -25,8 +25,13 @@ class SellProductAdapter(
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val product = items[position]
-        holder.binding.tvName.text = product.name
-        holder.binding.tvDetails.text = "Qté: ${product.quantity}  •  ${CurrencyFormatter.format(product.price)}"
+        holder.binding.tvName.text = if (product.available) product.name else "⛔ ${product.name}"
+        holder.binding.tvDetails.text = if (product.available) {
+            "Qté: ${product.quantity}  •  ${CurrencyFormatter.format(product.price)}"
+        } else {
+            "Rupture"
+        }
+        holder.binding.root.alpha = if (product.available) 1f else 0.45f
 
         val context = holder.binding.root.context
         holder.binding.tvName.setTextColor(CardStylePrefs.getNameColor(context))

@@ -50,6 +50,16 @@
                     android:visibility="gone" />
 
                 <TextView
+                    android:id="@+id/btnAdmin"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="🪪 Admin"
+                    android:textColor="?attr/colorPrimary"
+                    android:textStyle="bold"
+                    android:textSize="14sp"
+                    android:padding="8dp" />
+
+                <TextView
                     android:id="@+id/btnLogout"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -91,7 +101,8 @@
                 android:textColor="@color/danger"
                 android:textSize="13sp"
                 android:padding="8dp"
-                android:layout_marginBottom="4dp" />
+                android:layout_marginBottom="4dp"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/btnEndDay"

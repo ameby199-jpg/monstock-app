@@ -29,7 +29,8 @@ class ProductAdapter(
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val product = items[position]
-        holder.binding.tvName.text = if (product.isDerived) "${product.name} 🧩" else product.name
+        val label = if (product.isDerived) "${product.name} 🧩" else product.name
+        holder.binding.tvName.text = if (product.available) label else "⛔ $label"
         holder.binding.tvDetails.text = "Qté: ${product.quantity}  •  ${CurrencyFormatter.format(product.price)}"
         holder.binding.tvComposants.text = if (product.composants.isBlank()) {
             "Composants : appuyer pour renseigner"
@@ -51,6 +52,12 @@ class ProductAdapter(
             holder.binding.ivPhoto.setImageResource(R.drawable.ic_product_placeholder)
         }
 
+        // Le bouton sert maintenant à marquer la RUPTURE d'un produit (ou à le remettre DISPO).
+        holder.binding.btnSell.text = if (product.available) "RUPTURE" else "DISPO"
+        holder.binding.btnSell.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            android.graphics.Color.parseColor(if (product.available) "#E53935" else "#43A047")
+        )
+        holder.binding.root.alpha = if (product.available) 1f else 0.5f
         holder.binding.btnSell.setOnClickListener { onSell(product) }
         holder.binding.btnDelete.setOnClickListener { onDelete(product) }
         if (onPhoto != null) {
