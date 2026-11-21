@@ -547,10 +547,7 @@ class SellFragment : Fragment() {
             onReady = { order ->
                 repo.markOrderReady(order)
                 val digits = order.customerPhone.filter { it.isDigit() }
-                val who = if (order.customerName.isNotBlank()) " ${order.customerName}" else ""
-                val dishes = order.items.joinToString(", ") { "${it.quantity} × ${it.productName}" }
-                val totalDue = CurrencyFormatter.format(order.items.sumOf { it.unitPrice * it.quantity })
-                val msg = "Bonjour$who 👋 Votre commande chez ${Brand.NAME} est prête ✅\n$dishes\n💰 Total à payer : $totalDue\nMerci de votre confiance !"
+                val msg = buildReceipt(order)
                 if (digits.length >= 8) {
                     try {
                         startActivity(
@@ -644,6 +641,29 @@ class SellFragment : Fragment() {
         ) {
             askNotifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    /** Reçu envoyé au client sur WhatsApp quand on touche « Prêt ». */
+    private fun buildReceipt(order: Order): String {
+        val dateFmt = java.text.SimpleDateFormat("dd/MM/yyyy 'à' HH:mm", java.util.Locale.FRENCH)
+        val total = order.items.sumOf { it.unitPrice * it.quantity }
+        val number = order.onlineId.ifBlank { order.id }.takeLast(5).uppercase()
+        val sb = StringBuilder()
+        if (order.customerName.isNotBlank()) sb.append("Bonjour ${order.customerName} 👋\n\n")
+        sb.append("🧾 *${Brand.NAME}* — Reçu\n")
+        sb.append("N° $number • ${dateFmt.format(java.util.Date(order.timestamp))}\n")
+        sb.append("━━━━━━━━━━━━\n")
+        order.items.forEach { l ->
+            sb.append("${l.quantity} × ${l.productName} — ${CurrencyFormatter.format(l.unitPrice * l.quantity)}\n")
+            if (l.options.isNotBlank()) sb.append("   ↳ ${l.options}\n")
+        }
+        sb.append("━━━━━━━━━━━━\n")
+        sb.append("💰 *Total à payer : ${CurrencyFormatter.format(total)}*\n")
+        val pay = order.items.firstOrNull()?.paymentMethod
+        if (!pay.isNullOrBlank()) sb.append("Paiement : $pay\n")
+        if (order.note.isNotBlank()) sb.append("📝 ${order.note}\n")
+        sb.append("\n✅ Votre commande est prête. Merci de votre confiance !")
+        return sb.toString()
     }
 
     private fun showOpenCloseDialog() {

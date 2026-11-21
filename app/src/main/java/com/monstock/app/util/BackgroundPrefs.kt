@@ -27,7 +27,9 @@ object BackgroundPrefs {
     private val defaultPhotos = listOf(
         R.drawable.bg_photo1,
         R.drawable.bg_photo2,
-        R.drawable.bg_photo3
+        R.drawable.bg_photo3,
+        R.drawable.bg_nappe,
+        R.drawable.bg_menu
     )
 
     private fun prefs(context: Context) =

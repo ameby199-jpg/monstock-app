@@ -19,6 +19,21 @@
 :root{--bg:#f4f4f6;--card:#fff;--text:#1c1c1e;--muted:#6b6b70;--accent:#ef6c00;--ok:#2e9e4f;--line:#e2e2e6}
 @media (prefers-color-scheme:dark){:root{--bg:#161618;--card:#242427;--text:#f2f2f4;--muted:#a0a0a8;--line:#38383c}}
 *{box-sizing:border-box}
+body::before{content:"";position:fixed;inset:0;z-index:-1;background:url(bg-nappe.jpg) center top/170px repeat;opacity:.4;pointer-events:none}
+@media (prefers-color-scheme:dark){body::before{background:url(bg-menu.jpg) center/cover no-repeat;opacity:.3}}
+.line{border-bottom:1px solid var(--line);padding:10px 0}
+.line .row{border:0;padding:0}
+.opts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:7px 11px;border-radius:999px;border:2px solid var(--line);background:var(--card);color:var(--text);font-size:14px;font-weight:600}
+.chip.on{border-color:var(--accent);background:#ef6c0022}
+.chip svg{display:block}
+.allo{display:flex;align-items:center;gap:10px;margin-top:10px;padding:8px;border-radius:12px;background:#ef6c0018}
+.allo img{width:46px;height:46px;border-radius:10px;object-fit:cover;flex:none}
+.allo .t{flex:1;font-size:14px;font-weight:700}
+.allo small{display:block;font-weight:400;color:var(--muted)}
+.allo button{width:36px;height:36px;border-radius:50%;border:0;background:var(--accent);color:#fff;font-size:20px;font-weight:700}
+.allo button:disabled{opacity:.3}
+.allo b{min-width:20px;text-align:center}
 body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);padding-bottom:calc(90px + env(safe-area-inset-bottom,0px))}
 header{padding:calc(16px + env(safe-area-inset-top,0px)) 16px 8px;display:flex;align-items:center;gap:12px}
 header svg{flex:none;width:60px;height:60px}
@@ -91,10 +106,12 @@ input[type=text],input[type=tel],textarea{width:100%;padding:13px;border-radius:
   <h3>Ma commande</h3>
   <div id="recap"></div>
   <div class="total" id="total"></div>
-  <label for="name">Votre nom</label>
-  <input id="name" type="text" autocomplete="name" maxlength="60" placeholder="Ex : Mamadou">
-  <label for="phone">Votre numéro WhatsApp</label>
-  <input id="phone" type="tel" autocomplete="tel" maxlength="20" placeholder="Ex : 224 6xx xx xx xx">
+  <form id="clientForm" autocomplete="on">
+    <label for="name">Votre nom</label>
+    <input id="name" name="name" type="text" autocomplete="name" maxlength="60" placeholder="Ex : Mamadou">
+    <label for="phone">Votre numéro WhatsApp</label>
+    <input id="phone" name="tel" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="Ex : 224 6xx xx xx xx">
+  </form>
   <label>Paiement prévu</label>
   <div class="pay">
     <label><input type="radio" name="pay" value="Espèces" checked><span>💵 Espèces</span></label>
@@ -134,13 +151,47 @@ const db = getFirestore(initializeApp({ apiKey: cfg.apiKey, projectId: cfg.proje
 let products = [];
 const cart = {};           // productId -> quantité
 let closed = false, closedMsg = "";
+
+// Options gratuites (icônes) et alloco payant.
+const norm = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const isAttieke = p => /att?ih?eke/.test(norm(p.name));
+const isAlloco = p => /alloco/.test(norm(p.name));
+const bottle = c => '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M10 1h4v3l2 3v14a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V7l2-3z" fill="' + c + '" stroke="rgba(0,0,0,.4)" stroke-width="1"/></svg>';
+const OPTS = [
+  { label: "Piment", icon: "🌶️" },
+  { label: "Ketchup", icon: bottle("#d32f2f") },
+  { label: "Mayo", icon: bottle("#fff1b8") },
+  { label: "Moutarde", icon: bottle("#f2c200") },
+  { label: "Algérien", icon: bottle("#ef6c00") },
+  { label: "Crudités", icon: "🥗" }
+];
+const ATTIEKE_OPTS = ["Piment", "Mayo", "Crudités"];
+// Plats attiéké : piment, mayo, crudités (+ alloco). Autres plats : toutes les options. Suppléments : aucune.
+const optionsFor = p => (p.isDerived || isAlloco(p)) ? [] : (isAttieke(p) ? OPTS.filter(o => ATTIEKE_OPTS.includes(o.label)) : OPTS);
+const chosen = {};   // productId -> options choisies
+const alloco = {};   // productId -> portions d'alloco (plats attiéké)
+const alloP = () => products.find(p => isAlloco(p) && p.available !== false);
+const allocoTotal = () => Object.entries(alloco).reduce((n, [id, q]) => n + (cart[id] > 0 ? q : 0), 0);
 const LS = { get(k){ try { return JSON.parse(localStorage.getItem(k) || "null"); } catch(e){ return null; } },
              set(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} },
              del(k){ try { localStorage.removeItem(k); } catch(e){} } };
 
 // Remplissage automatique : nom et numéro mémorisés sur CE téléphone après la première commande.
-const saved = LS.get("monstock_client");
-if (saved) { $("name").value = saved.name || ""; $("phone").value = saved.phone || ""; }
+// Remplissage automatique : nom et numéro sont mémorisés sur CE téléphone dès qu'on les tape.
+function fillClient(){
+  const sv = LS.get("monstock_client");
+  if (!sv) return;
+  if (!$("name").value && sv.name) $("name").value = sv.name;
+  if (!$("phone").value && sv.phone) $("phone").value = sv.phone;
+}
+function saveClient(){
+  const name = $("name").value.trim(), phone = $("phone").value.trim();
+  if (name || phone) LS.set("monstock_client", { name, phone });
+}
+fillClient();
+$("name").addEventListener("input", saveClient);
+$("phone").addEventListener("input", saveClient);
+$("clientForm").addEventListener("submit", e => e.preventDefault());
 
 // Numéro au format international (WhatsApp) : on ajoute l'indicatif pays si le numéro est local.
 function normPhone(raw){
@@ -283,7 +334,7 @@ function card(p){
   const plus = document.createElement("button"); plus.textContent = "+";
   minus.disabled = out || !(cart[p.id] > 0);
   plus.disabled = out || closed || (cart[p.id] || 0) >= Math.min(p.quantity, 99);
-  minus.onclick = () => { cart[p.id] = (cart[p.id] || 0) - 1; if (cart[p.id] <= 0) delete cart[p.id]; render(); };
+  minus.onclick = () => { cart[p.id] = (cart[p.id] || 0) - 1; if (cart[p.id] <= 0) { delete cart[p.id]; delete chosen[p.id]; delete alloco[p.id]; } render(); };
   plus.onclick = () => { cart[p.id] = (cart[p.id] || 0) + 1; render(); };
   st.append(minus, qty, plus);
   c.append(info, st);
@@ -301,6 +352,8 @@ function section(title, list){
 function totals(){
   let n = 0, t = 0;
   for (const [id, q] of Object.entries(cart)) { const p = products.find(x => x.id === id); if (p) { n += q; t += q * (p.price || 0); } }
+  const al = alloP();
+  if (al) t += allocoTotal() * (al.price || 0);
   return { n, t };
 }
 
@@ -309,8 +362,8 @@ function render(){
   $("content").innerHTML = "";
   if (!products.length) { show("Aucun produit disponible pour le moment."); }
   else {
-    section("Nos produits", products.filter(p => !p.isDerived));
-    section("🧩 Suppléments & boissons", products.filter(p => p.isDerived));
+    section("Nos produits", products.filter(p => !p.isDerived && !isAlloco(p)));
+    section("🧩 Suppléments & boissons", products.filter(p => p.isDerived && !isAlloco(p)));
   }
   const { n, t } = totals();
   $("bar").style.display = (n && !closed) ? "block" : "none";
@@ -318,19 +371,61 @@ function render(){
   window.scrollTo(0, y);
 }
 
-$("openCart").onclick = () => {
-  if (closed) return;
+function renderRecap(){
   const r = $("recap"); r.innerHTML = "";
+  const al = alloP();
   for (const [id, q] of Object.entries(cart)) {
     const p = products.find(x => x.id === id); if (!p) continue;
+    const box = document.createElement("div"); box.className = "line";
     const row = document.createElement("div"); row.className = "row";
     const a = document.createElement("span"); a.textContent = q + " × " + p.name;
     const b = document.createElement("b"); b.textContent = fmt(q * (p.price || 0));
-    row.append(a, b); r.appendChild(row);
+    row.append(a, b); box.appendChild(row);
+
+    const opts = optionsFor(p);
+    if (opts.length) {
+      const wrap = document.createElement("div"); wrap.className = "opts";
+      opts.forEach(o => {
+        const chip = document.createElement("button"); chip.type = "button";
+        chip.className = "chip" + ((chosen[id] || []).includes(o.label) ? " on" : "");
+        chip.innerHTML = o.icon;
+        const sp = document.createElement("span"); sp.textContent = o.label; chip.appendChild(sp);
+        chip.onclick = () => {
+          const set = new Set(chosen[id] || []);
+          if (set.has(o.label)) set.delete(o.label); else set.add(o.label);
+          chosen[id] = [...set]; renderRecap();
+        };
+        wrap.appendChild(chip);
+      });
+      box.appendChild(wrap);
+    }
+
+    if (isAttieke(p) && al) {
+      const cur = alloco[id] || 0;
+      const row2 = document.createElement("div"); row2.className = "allo";
+      const img = document.createElement("img"); img.src = "alloco.jpg"; img.alt = "";
+      const t = document.createElement("div"); t.className = "t"; t.textContent = "Alloco (banane plantain frite)";
+      const sm = document.createElement("small"); sm.textContent = "+ " + fmt(al.price || 0) + " la portion (à partir de " + fmt(al.price || 0) + ")"; t.appendChild(sm);
+      const minus = document.createElement("button"); minus.type = "button"; minus.textContent = "−"; minus.disabled = cur <= 0;
+      const cnt = document.createElement("b"); cnt.textContent = cur;
+      const plus = document.createElement("button"); plus.type = "button"; plus.textContent = "+";
+      plus.disabled = cur >= 5 || allocoTotal() >= Math.min(al.quantity || 0, 99);
+      minus.onclick = () => { alloco[id] = Math.max(0, cur - 1); renderRecap(); };
+      plus.onclick = () => { alloco[id] = cur + 1; renderRecap(); };
+      row2.append(img, t, minus, cnt, plus);
+      box.appendChild(row2);
+    }
+    r.appendChild(box);
   }
   $("total").textContent = "Total : " + fmt(totals().t);
-  $("err").textContent = "";
   updatePayBox();
+}
+
+$("openCart").onclick = () => {
+  if (closed) return;
+  fillClient();
+  $("err").textContent = "";
+  renderRecap();
   $("sheet").style.display = "block";
   window.scrollTo(0, 0);
 };
@@ -343,7 +438,14 @@ $("send").onclick = async () => {
   const digits = phone;
   if (name.length < 2) { $("err").textContent = "Entrez votre nom."; return; }
   if (digits.length < 8) { $("err").textContent = "Entrez un numéro WhatsApp valide."; return; }
-  const items = Object.entries(cart).filter(([id, q]) => q > 0 && products.some(p => p.id === id)).map(([productId, quantity]) => ({ productId, quantity }));
+  const al = alloP();
+  const items = Object.entries(cart).filter(([id, q]) => q > 0 && products.some(p => p.id === id)).map(([productId, quantity]) => {
+    const p = products.find(x => x.id === productId);
+    const allowed = optionsFor(p).map(o => o.label);
+    return { productId, quantity, options: (chosen[productId] || []).filter(l => allowed.includes(l)) };
+  });
+  const allocoQty = al ? allocoTotal() : 0;
+  if (al && allocoQty > 0) items.push({ productId: al.id, quantity: allocoQty, options: [] });
   if (!items.length) { $("err").textContent = "Votre commande est vide."; return; }
   const btn = $("send"); btn.disabled = true; btn.textContent = "Envoi…";
   try {
@@ -353,11 +455,18 @@ $("send").onclick = async () => {
     const docRef = await addDoc(collection(db, "catalogs", pid, "orders"), {
       items, name, phone, payment: pay, note, timestamp: Date.now()
     });
-    LS.set("monstock_client", { name, phone: $("phone").value.trim() });
-    const lines = Object.entries(cart).map(([id, q]) => { const p = products.find(x => x.id === id); return p ? q + " × " + p.name : ""; }).filter(Boolean);
+    saveClient();
+    const lines = Object.entries(cart).map(([id, q]) => {
+      const p = products.find(x => x.id === id); if (!p) return "";
+      const o = (chosen[id] || []).join(", ");
+      return q + " × " + p.name + (o ? " (" + o + ")" : "");
+    }).filter(Boolean);
+    if (al && allocoQty > 0) lines.push(allocoQty + " × alloco");
     history.unshift({ id: docRef.id, pid, t: Date.now(), total: totals().t, payment: pay, lines, state: "sent" });
     history = history.slice(0, 10); saveHist(); watch(history[0]);
     Object.keys(cart).forEach(k => delete cart[k]);
+    Object.keys(chosen).forEach(k => delete chosen[k]);
+    Object.keys(alloco).forEach(k => delete alloco[k]);
     $("sheet").style.display = "none";
     btn.disabled = false; btn.textContent = "✅ Envoyer ma commande";
     render();

@@ -247,7 +247,8 @@ class FirebaseRepo(private val shopCode: String) {
                             unitPrice = (m["unitPrice"] as? Number)?.toDouble() ?: 0.0,
                             costPrice = (m["costPrice"] as? Number)?.toDouble() ?: 0.0,
                             customerProfile = m["customerProfile"] as? String ?: "",
-                            paymentMethod = m["paymentMethod"] as? String ?: "Espèces"
+                            paymentMethod = m["paymentMethod"] as? String ?: "Espèces",
+                            options = m["options"] as? String ?: ""
                         )
                     }
                     Order(
@@ -422,7 +423,9 @@ class FirebaseRepo(private val shopCode: String) {
                     val lines = raw.mapNotNull { m ->
                         val id = m["productId"] as? String ?: return@mapNotNull null
                         val q = (m["quantity"] as? Number)?.toLong() ?: 0L
-                        if (q > 0) OnlineOrderLine(id, q.coerceAtMost(999)) else null
+                        val opts = (m["options"] as? List<*>)?.mapNotNull { it as? String }
+                            ?.filter { it in ALLOWED_OPTIONS }?.distinct()?.take(6) ?: emptyList()
+                        if (q > 0) OnlineOrderLine(id, q.coerceAtMost(999), opts) else null
                     }
                     OnlineOrder(
                         id = d.id,
@@ -455,7 +458,8 @@ class FirebaseRepo(private val shopCode: String) {
                 "unitPrice" to p.price,
                 "costPrice" to p.costPrice,
                 "customerProfile" to "🌐",
-                "paymentMethod" to payment
+                "paymentMethod" to payment,
+                "options" to l.options.joinToString(", ")
             )
         }
         if (items.isEmpty()) {
@@ -498,7 +502,9 @@ class FirebaseRepo(private val shopCode: String) {
         val pid = publicId ?: return
         if (order.source != "web" || order.onlineId.isBlank()) return
         val total = order.items.sumOf { it.unitPrice * it.quantity }
-        val lines = order.items.map { "${it.quantity} × ${it.productName}" }
+        val lines = order.items.map {
+            "${it.quantity} × ${it.productName}" + if (it.options.isNotBlank()) " (${it.options})" else ""
+        }
         catalogDoc(pid).collection("status").document(order.onlineId)
             .set(hashMapOf("state" to state, "updatedAt" to System.currentTimeMillis(), "total" to total, "lines" to lines))
     }
@@ -763,3 +769,6 @@ class FirebaseRepo(private val shopCode: String) {
             .addOnFailureListener { e -> onError(e.localizedMessage ?: "Échec de la suppression") }
     }
 }
+
+/** Seules ces options gratuites sont acceptées depuis la page de commande. */
+private val ALLOWED_OPTIONS = setOf("Piment", "Ketchup", "Mayo", "Moutarde", "Algérien", "Crudités")

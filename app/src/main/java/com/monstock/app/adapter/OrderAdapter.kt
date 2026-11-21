@@ -167,6 +167,13 @@ class OrderAdapter(
             }
 
             textColumn.addView(nameRow)
+            if (line.options.isNotBlank()) {
+                textColumn.addView(TextView(context).apply {
+                    text = "   ↳ ${line.options}"
+                    textSize = 13f
+                    setTextColor(Color.parseColor("#FFB300"))
+                })
+            }
             textColumn.addView(paymentView)
             row.addView(textColumn)
             holder.binding.llOrderItems.addView(row)

@@ -7,5 +7,7 @@ data class OrderLine(
     var unitPrice: Double = 0.0,
     var costPrice: Double = 0.0,
     var customerProfile: String = "",
-    var paymentMethod: String = "Espèces"
+    var paymentMethod: String = "Espèces",
+    // Options choisies par le client en ligne (piment, mayo...), séparées par des virgules.
+    var options: String = ""
 )

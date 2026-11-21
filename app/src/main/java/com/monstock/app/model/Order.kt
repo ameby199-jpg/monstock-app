@@ -15,7 +15,7 @@ data class Order(
 )
 
 /** Une ligne d'une commande envoyée par un client depuis la page web (seuls produit + quantité comptent). */
-data class OnlineOrderLine(val productId: String, val quantity: Long)
+data class OnlineOrderLine(val productId: String, val quantity: Long, val options: List<String> = emptyList())
 
 /** Commande brute reçue du web, avant d'être transformée en vraie commande en attente. */
 data class OnlineOrder(
