@@ -83,7 +83,7 @@ class SalesFragment : Fragment() {
         var currentBucketKey: String? = null
         var colorIndex = -1
 
-        for (sale in sales) {
+        for (sale in groupSales(sales)) {
             val bucketKey = bucketKeyFor(sale.timestamp, boundaries, currentDayStart)
             if (bucketKey != currentBucketKey) {
                 currentBucketKey = bucketKey
@@ -108,6 +108,40 @@ class SalesFragment : Fragment() {
             result.add(SaleListItem.Row(sale))
         }
         return result
+    }
+
+    /**
+     * Regroupe les ventes prises ENSEMBLE (même commande, ou même panier) en une seule carte.
+     * Les ventes d'une même action sont enregistrées à quelques millisecondes d'écart, par le même
+     * employé, avec le même paiement : on regroupe celles qui se suivent à moins de 5 secondes.
+     * Pour une commande prise (⏰ -> Prendre), il faut en plus la même heure de commande.
+     */
+    private fun groupSales(sales: List<Sale>): List<Sale> {
+        val groups = mutableListOf<MutableList<Sale>>()
+        for (s in sales) {
+            val last = groups.lastOrNull()?.lastOrNull()
+            val together = last != null &&
+                last.employeeName == s.employeeName &&
+                last.paymentMethod == s.paymentMethod &&
+                last.fromOrder == s.fromOrder &&
+                (!s.fromOrder || last.orderTimestamp == s.orderTimestamp) &&
+                kotlin.math.abs(last.timestamp - s.timestamp) <= 5000
+            if (together) groups.last().add(s) else groups.add(mutableListOf(s))
+        }
+        return groups.map { g ->
+            if (g.size == 1) g[0] else {
+                val first = g[0]
+                first.copy(
+                    productName = "",
+                    quantity = g.sumOf { it.quantity },
+                    total = g.sumOf { it.total },
+                    customerName = g.firstOrNull { it.customerName.isNotBlank() }?.customerName ?: "",
+                    customerPhone = g.firstOrNull { it.customerPhone.isNotBlank() }?.customerPhone ?: "",
+                    note = g.firstOrNull { it.note.isNotBlank() }?.note ?: "",
+                    members = g.reversed()
+                )
+            }
+        }
     }
 
     /**

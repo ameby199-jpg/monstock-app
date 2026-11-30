@@ -21,5 +21,10 @@ data class Sale(
     var customerName: String = "",
     var customerPhone: String = "",
     var note: String = "",
-    var ownerId: String = ""
+    // Options choisies par le client en ligne (piment, mayo...).
+    var options: String = "",
+    var ownerId: String = "",
+    // Pour l'affichage dans Ventes : les ventes prises ensemble (même commande / même panier) sont
+    // regroupées dans une seule carte ; ce champ contient alors toutes leurs lignes.
+    var members: List<Sale> = emptyList()
 )

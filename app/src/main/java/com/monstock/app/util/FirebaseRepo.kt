@@ -180,6 +180,7 @@ class FirebaseRepo(private val shopCode: String) {
                         customerName = d.getString("customerName") ?: "",
                         customerPhone = d.getString("customerPhone") ?: "",
                         note = d.getString("note") ?: "",
+                        options = d.getString("options") ?: "",
                         ownerId = shopCode
                     )
                 }
@@ -328,7 +329,8 @@ class FirebaseRepo(private val shopCode: String) {
                 "customerProfile" to line.customerProfile,
                 "customerName" to order.customerName,
                 "customerPhone" to order.customerPhone,
-                "note" to order.note
+                "note" to order.note,
+                "options" to line.options
             )
             shopDoc().collection("sales").add(sale)
                 .addOnFailureListener { e -> onError(e.localizedMessage ?: "Échec de l'enregistrement de la vente") }

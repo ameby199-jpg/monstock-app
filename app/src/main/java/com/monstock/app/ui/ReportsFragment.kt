@@ -645,7 +645,7 @@ class ReportsFragment : Fragment() {
     }
 
     private fun signedProfit(v: Double): String =
-        if (v >= 0) "BNF ${CurrencyFormatter.format(v)}" else "− ${CurrencyFormatter.format(kotlin.math.abs(v))}"
+        if (v >= 0) CurrencyFormatter.format(v) else "− ${CurrencyFormatter.format(kotlin.math.abs(v))}"
 
     private fun signedPlain(v: Double): String =
         if (v >= 0) CurrencyFormatter.format(v) else "− ${CurrencyFormatter.format(kotlin.math.abs(v))}"
@@ -732,13 +732,25 @@ class ReportsFragment : Fragment() {
                 setTextColor(android.graphics.Color.parseColor("#222222"))
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             }
-            val statsView = android.widget.TextView(requireContext()).apply {
-                text = "${signedProfit(period.profit)} • 💰 Dépenses : ${CurrencyFormatter.format(period.expenses)}\nNet après dépenses : ${signedPlain(period.net)}"
-                textSize = 13f
-                setTextColor(
-                    if (period.net >= 0) android.graphics.Color.parseColor("#2E7D32")
-                    else android.graphics.Color.parseColor("#C62828")
-                )
+            val unit = when {
+                title.contains("mois", true) -> "du mois"
+                title.contains("semaine", true) -> "de la semaine"
+                else -> "du jour"
+            }
+            val green = "#2E7D32"
+            val red = "#C62828"
+            fun statLine(label: String, value: String, color: String, bold: Boolean = false) =
+                android.widget.TextView(requireContext()).apply {
+                    text = "$label : $value"
+                    textSize = 13.5f
+                    setTextColor(android.graphics.Color.parseColor(color))
+                    if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                }
+            val statsView = android.widget.LinearLayout(requireContext()).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                addView(statLine("📈 Bénéfice $unit", signedProfit(period.profit), if (period.profit >= 0) green else red))
+                addView(statLine("💰 Dépenses", CurrencyFormatter.format(period.expenses), red))
+                addView(statLine("✅ Restant TTC", signedPlain(period.net), if (period.net >= 0) green else red, true))
             }
             card.addView(titleView)
             card.addView(statsView)
@@ -783,10 +795,10 @@ class ReportsFragment : Fragment() {
 
         // Résumé de la période
         val summary = card()
-        summary.addView(text("Bénéfice : ${signedProfit(period.profit)}", 15f, "#222222", true))
-        summary.addView(text("Dépenses : ${CurrencyFormatter.format(period.expenses)}", 14f, "#C62828"))
+        summary.addView(text("📈 Bénéfice : ${signedProfit(period.profit)}", 15f, if (period.profit >= 0) "#2E7D32" else "#C62828", true))
+        summary.addView(text("💰 Dépenses : ${CurrencyFormatter.format(period.expenses)}", 14f, "#C62828"))
         summary.addView(text(
-            "Net après dépenses : ${signedPlain(period.net)}", 14f,
+            "✅ Restant TTC (bénéfice − dépenses) : ${signedPlain(period.net)}", 14f,
             if (period.net >= 0) "#2E7D32" else "#C62828", true
         ))
         summary.addView(text("Journées enregistrées : ${byDay.size}", 13f, "#666666"))
@@ -804,9 +816,11 @@ class ReportsFragment : Fragment() {
             val expenses = es.sumOf { it.totalExpenses }
             val dayCard = card()
             dayCard.addView(text("📅 " + dayFmt.format(Date(dayMillis)).replaceFirstChar { it.uppercase() }, 14f, "#222222", true))
+            dayCard.addView(text("📈 Bénéfice : ${signedProfit(profit)}", 13f, if (profit >= 0) "#2E7D32" else "#C62828"))
+            dayCard.addView(text("💰 Dépenses : ${CurrencyFormatter.format(expenses)}", 13f, "#C62828"))
             dayCard.addView(text(
-                "${signedProfit(profit)} • 💰 Dépenses : ${CurrencyFormatter.format(expenses)}", 13f,
-                if (profit >= 0) "#2E7D32" else "#C62828"
+                "✅ Restant TTC : ${signedPlain(profit - expenses)}", 13f,
+                if (profit - expenses >= 0) "#2E7D32" else "#C62828", true
             ))
             es.flatMap { it.expenses }.forEach { expense ->
                 dayCard.addView(text("   • ${expense.note} — ${CurrencyFormatter.format(expense.amount)}", 12f, "#666666"))

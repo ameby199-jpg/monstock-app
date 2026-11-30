@@ -48,25 +48,32 @@ class SaleAdapter(private var items: List<SaleListItem>) : RecyclerView.Adapter<
                 val timeFmt = SimpleDateFormat("HH:mm", Locale.FRANCE)
                 val context = r.itemView.context
 
-                // Les ventes issues d'une commande prise (⏰ -> Prendre) sont marquées ici.
-                r.binding.tvSaleName.text = if (sale.fromOrder) {
-                    "${profilePrefix(sale.customerProfile)}${sale.productName} x${sale.quantity}  🕑 Commande"
+                if (sale.members.size > 1) {
+                    bindGroup(r, sale, timeFmt)
                 } else {
-                    "${profilePrefix(sale.customerProfile)}${sale.productName} x${sale.quantity}"
-                }
-
-                r.binding.tvSaleDetails.text = if (sale.fromOrder && sale.orderTimestamp > 0) {
-                    "${CurrencyFormatter.format(sale.total)}  •  Commandé: ${timeFmt.format(Date(sale.orderTimestamp))}  •  Prise: ${timeFmt.format(Date(sale.timestamp))}${employeeSuffix(sale.employeeName)}${customerSuffix(sale)}"
-                } else {
-                    "${CurrencyFormatter.format(sale.total)}  •  ${timeFmt.format(Date(sale.timestamp))}${employeeSuffix(sale.employeeName)}"
-                }
-                if (sale.customerName.isNotBlank()) {
-                    r.binding.tvSaleDetails.text = r.binding.tvSaleDetails.text.toString().let { t ->
-                        if (t.contains("🌐")) t else t + customerSuffix(sale)
+                    // Les ventes issues d'une commande prise (⏰ -> Prendre) sont marquées ici.
+                    r.binding.tvSaleName.text = if (sale.fromOrder) {
+                        "${profilePrefix(sale.customerProfile)}${sale.productName} x${sale.quantity}  🕑 Commande"
+                    } else {
+                        "${profilePrefix(sale.customerProfile)}${sale.productName} x${sale.quantity}"
                     }
-                }
-                if (sale.note.isNotBlank()) {
-                    r.binding.tvSaleDetails.text = r.binding.tvSaleDetails.text.toString() + "\n📝 " + sale.note
+
+                    r.binding.tvSaleDetails.text = if (sale.fromOrder && sale.orderTimestamp > 0) {
+                        "${CurrencyFormatter.format(sale.total)}  •  Commandé: ${timeFmt.format(Date(sale.orderTimestamp))}  •  Prise: ${timeFmt.format(Date(sale.timestamp))}${employeeSuffix(sale.employeeName)}${customerSuffix(sale)}"
+                    } else {
+                        "${CurrencyFormatter.format(sale.total)}  •  ${timeFmt.format(Date(sale.timestamp))}${employeeSuffix(sale.employeeName)}"
+                    }
+                    if (sale.customerName.isNotBlank()) {
+                        r.binding.tvSaleDetails.text = r.binding.tvSaleDetails.text.toString().let { t ->
+                            if (t.contains("🌐")) t else t + customerSuffix(sale)
+                        }
+                    }
+                    if (sale.note.isNotBlank()) {
+                        r.binding.tvSaleDetails.text = r.binding.tvSaleDetails.text.toString() + "\n📝 " + sale.note
+                    }
+                    if (sale.options.isNotBlank()) {
+                        r.binding.tvSaleDetails.text = r.binding.tvSaleDetails.text.toString() + "\n   ↳ " + sale.options
+                    }
                 }
                 r.binding.tvSalePayment.text = sale.paymentMethod
 
@@ -83,6 +90,33 @@ class SaleAdapter(private var items: List<SaleListItem>) : RecyclerView.Adapter<
     }
 
     override fun getItemCount() = items.size
+
+    /** Carte « prises ensemble » : toutes les lignes, le total et les informations dans la même carte. */
+    private fun bindGroup(r: RowVH, sale: com.monstock.app.model.Sale, timeFmt: SimpleDateFormat) {
+        val articles = sale.members.sumOf { it.quantity }
+        r.binding.tvSaleName.text = "🧾 $articles article(s)  •  ${CurrencyFormatter.format(sale.total)}" +
+            if (sale.fromOrder) "  🕑 Commande" else ""
+        val sb = StringBuilder()
+        sale.members.sortedBy { it.timestamp }.forEach { m ->
+            sb.append("• ${profilePrefix(m.customerProfile)}${m.productName} x${m.quantity} — ${CurrencyFormatter.format(m.total)}\n")
+            if (m.options.isNotBlank()) sb.append("     ↳ ${m.options}\n")
+        }
+        val parts = mutableListOf<String>()
+        if (sale.fromOrder && sale.orderTimestamp > 0) {
+            parts.add("Commandé: ${timeFmt.format(Date(sale.orderTimestamp))}")
+            parts.add("Prise: ${timeFmt.format(Date(sale.timestamp))}")
+        } else {
+            parts.add(timeFmt.format(Date(sale.timestamp)))
+        }
+        if (sale.employeeName.isNotBlank()) parts.add("👤 ${sale.employeeName}")
+        if (sale.customerName.isNotBlank() || sale.customerPhone.isNotBlank()) {
+            val phone = if (sale.customerPhone.isNotBlank()) " · ${sale.customerPhone}" else ""
+            parts.add("🌐 ${sale.customerName}$phone")
+        }
+        sb.append(parts.joinToString("  •  "))
+        if (sale.note.isNotBlank()) sb.append("\n📝 ${sale.note}")
+        r.binding.tvSaleDetails.text = sb.toString()
+    }
 
     private fun employeeSuffix(name: String) = if (name.isBlank()) "" else "  •  👤 $name"
 
