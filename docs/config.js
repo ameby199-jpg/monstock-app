@@ -5,7 +5,7 @@ window.MONSTOCK_CONFIG = {
   shopTitle: "Commandez ici",
 
   // Indicatif pays ajouté automatiquement aux numéros locaux (Guinée = 224).
-  countryCode: "224",
+  countryCode: "221",
 
   // Paiement à distance : numéros de la boutique affichés au client quand il choisit Wave / Orange Money.
   // Laisse number vide ("") pour ne rien afficher. "link" est facultatif (lien de paiement marchand,
