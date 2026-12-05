@@ -23,6 +23,7 @@ data class Sale(
     var note: String = "",
     // Options choisies par le client en ligne (piment, mayo...).
     var options: String = "",
+    var paid: Boolean = false,
     var ownerId: String = "",
     // Pour l'affichage dans Ventes : les ventes prises ensemble (même commande / même panier) sont
     // regroupées dans une seule carte ; ce champ contient alors toutes leurs lignes.

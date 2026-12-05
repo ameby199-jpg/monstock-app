@@ -11,7 +11,9 @@ data class Order(
     var source: String = "",
     // Commande en ligne : identifiant côté web (pour suivre l'état chez le client) et état « prêt ».
     var onlineId: String = "",
-    var ready: Boolean = false
+    var ready: Boolean = false,
+    // Paiement reçu (vérifié par le commerçant dans son application Wave / Orange Money).
+    var paid: Boolean = false
 )
 
 /** Une ligne d'une commande envoyée par un client depuis la page web (seuls produit + quantité comptent). */

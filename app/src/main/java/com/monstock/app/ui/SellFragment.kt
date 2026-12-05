@@ -544,6 +544,7 @@ class SellFragment : Fragment() {
         val dialogBinding = DialogOrdersBinding.inflate(layoutInflater)
         val ordersAdapter = OrderAdapter(
             latestOrders,
+            onPay = { order, action -> handlePayAction(order, action) },
             onReady = { order ->
                 repo.markOrderReady(order)
                 val digits = order.customerPhone.filter { it.isDigit() }
@@ -643,6 +644,93 @@ class SellFragment : Fragment() {
         }
     }
 
+    // ---------- Paiement à distance avec « Envoi de lien » de Wave Business ----------
+
+    private fun orderTotal(order: Order): Double = order.items.sumOf { it.unitPrice * it.quantity }
+
+    private fun handlePayAction(order: Order, action: String) {
+        val ctx = context ?: return
+        when (action) {
+            "open" -> {
+                // 1) le montant exact est copié ; 2) Wave Business s'ouvre : « Envoi de lien », coller le montant.
+                val total = orderTotal(order).toLong()
+                val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("total", total.toString()))
+                val opened = openWaveBusiness()
+                android.widget.Toast.makeText(
+                    ctx,
+                    (if (opened) "" else "Ouvre Wave Business. ") +
+                        "Montant ${CurrencyFormatter.format(total.toDouble())} copié : dans « Envoi de lien », colle-le. Puis copie le lien créé et reviens ici.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+            "send" -> {
+                // Le lien copié dans Wave Business est repris dans un message WhatsApp avec le récapitulatif.
+                val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                val clip = cm.primaryClip
+                val text = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(ctx).toString() else ""
+                val link = Regex("https?://\\S*wave\\.com\\S*").find(text)?.value
+                val digits = order.customerPhone.filter { it.isDigit() }
+                if (link == null) {
+                    android.widget.Toast.makeText(
+                        ctx, "Copie d'abord le lien de paiement créé dans Wave Business (« Envoi de lien »), puis reviens ici.",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                } else if (digits.length < 8) {
+                    android.widget.Toast.makeText(ctx, "Pas de numéro WhatsApp pour ce client.", android.widget.Toast.LENGTH_LONG).show()
+                } else {
+                    val msg = buildPayMessage(order, link)
+                    try {
+                        startActivity(
+                            android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                Uri.parse("https://wa.me/$digits?text=" + Uri.encode(msg))
+                            )
+                        )
+                    } catch (e: Exception) {
+                        android.widget.Toast.makeText(ctx, "WhatsApp introuvable sur ce téléphone", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            "paid" -> {
+                // À toucher après avoir vérifié le paiement dans Wave Business / Orange Money.
+                val newPaid = !order.paid
+                repo.setOrderPaid(order, newPaid)
+                android.widget.Toast.makeText(
+                    ctx, if (newPaid) "✅ Marqué payé : le client le voit sur sa page" else "Paiement retiré", android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    /** Ouvre l'application Wave Business (ou à défaut Wave) si elle est installée. */
+    private fun openWaveBusiness(): Boolean {
+        val ctx = context ?: return false
+        val pm = ctx.packageManager
+        val main = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(main, 0)
+        fun label(info: android.content.pm.ResolveInfo) = info.loadLabel(pm).toString().lowercase()
+        val target = apps.firstOrNull { label(it).contains("wave") && (label(it).contains("business") || label(it).contains("marchand")) }
+            ?: apps.firstOrNull { label(it).contains("wave") }
+        val launch = target?.activityInfo?.packageName?.let { pm.getLaunchIntentForPackage(it) } ?: return false
+        startActivity(launch)
+        return true
+    }
+
+    private fun buildPayMessage(order: Order, link: String): String {
+        val number = order.onlineId.ifBlank { order.id }.takeLast(5).uppercase()
+        val sb = StringBuilder()
+        if (order.customerName.isNotBlank()) sb.append("Bonjour ${order.customerName} 👋\n\n")
+        sb.append("🧾 *${Brand.NAME}* — commande N° $number\n")
+        order.items.forEach { l ->
+            sb.append("${l.quantity} × ${l.productName}\n")
+            if (l.options.isNotBlank()) sb.append("   ↳ ${l.options}\n")
+        }
+        sb.append("\n💰 *Total à payer : ${CurrencyFormatter.format(orderTotal(order))}*\n\n")
+        sb.append("💳 Payez avec Wave (montant déjà rempli) :\n$link\n\nMerci de votre confiance !")
+        return sb.toString()
+    }
+
     /** Reçu envoyé au client sur WhatsApp quand on touche « Prêt ». */
     private fun buildReceipt(order: Order): String {
         val dateFmt = java.text.SimpleDateFormat("dd/MM/yyyy 'à' HH:mm", java.util.Locale.FRENCH)
@@ -658,7 +746,10 @@ class SellFragment : Fragment() {
             if (l.options.isNotBlank()) sb.append("   ↳ ${l.options}\n")
         }
         sb.append("━━━━━━━━━━━━\n")
-        sb.append("💰 *Total à payer : ${CurrencyFormatter.format(total)}*\n")
+        sb.append(
+            if (order.paid) "✅ *PAYÉ : ${CurrencyFormatter.format(total)}*\n"
+            else "💰 *Total à payer : ${CurrencyFormatter.format(total)}*\n"
+        )
         val pay = order.items.firstOrNull()?.paymentMethod
         if (!pay.isNullOrBlank()) sb.append("Paiement : $pay\n")
         if (order.note.isNotBlank()) sb.append("📝 ${order.note}\n")

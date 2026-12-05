@@ -206,7 +206,12 @@ function updatePayBox(){
   const m = document.querySelector("input[name=pay]:checked").value;
   const box = $("paybox"), info = (cfg.payments || {})[m];
   $("refwrap").style.display = (m !== "Espèces") ? "block" : "none";
-  if (m === "Espèces" || !info || (!info.number && !info.link)) { box.style.display = "none"; return; }
+  if (m === "Espèces") { box.style.display = "none"; return; }
+  if (!info || (!info.number && !info.link)) {
+    box.textContent = "💳 Après votre commande, le restaurant vous envoie sur WhatsApp un lien " + m + " avec le montant exact (" + fmt(totals().t) + "). Il n'y a rien à taper.";
+    box.style.display = "block";
+    return;
+  }
   const total = totals().t;
   box.innerHTML = "";
   const t = document.createElement("div");
@@ -258,7 +263,8 @@ function renderOrders(){
     card.append(s, m);
     if (!finished(st)) {
       const due = document.createElement("div"); due.className = "due";
-      due.textContent = (st === "ready" ? "💰 Total à payer : " : "💰 À payer : ") + fmt(o.total || 0) + (o.payment ? " (" + o.payment + ")" : "");
+      if (o.paid) due.style.color = "var(--ok)";
+      due.textContent = o.paid ? "✅ Paiement reçu : " + fmt(o.total || 0) : (st === "ready" ? "💰 Total à payer : " : "💰 À payer : ") + fmt(o.total || 0) + (o.payment ? " (" + o.payment + ")" : "");
       card.appendChild(due);
     } else {
       const bt = document.createElement("button"); bt.textContent = "Effacer";
@@ -278,6 +284,7 @@ function watch(o){
     o.state = dta.state;
     if (typeof dta.total === "number") o.total = dta.total;
     if (Array.isArray(dta.lines) && dta.lines.length) o.lines = dta.lines;
+    if (typeof dta.paid === "boolean") o.paid = dta.paid;
     saveHist();
     if (o.state === "ready" && prev !== "ready") { try { navigator.vibrate && navigator.vibrate([200, 100, 200, 100, 400]); } catch (e) {} document.title = "✅ Commande prête"; }
     if (finished(o.state) && unsubs[o.id]) { unsubs[o.id](); }

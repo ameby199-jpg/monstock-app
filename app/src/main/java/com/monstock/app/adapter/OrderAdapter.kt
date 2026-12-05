@@ -37,7 +37,9 @@ class OrderAdapter(
     private var items: List<Order>,
     private val onCancel: (Order) -> Unit,
     private val onTake: (Order) -> Unit,
-    private val onReady: (Order) -> Unit = {}
+    private val onReady: (Order) -> Unit = {},
+    // Paiement à distance : "open" (ouvrir Wave Business), "send" (envoyer le lien au client), "paid" (marquer payé)
+    private val onPay: (Order, String) -> Unit = { _, _ -> }
 ) : RecyclerView.Adapter<OrderAdapter.VH>() {
 
     inner class VH(val binding: ItemOrderBinding) : RecyclerView.ViewHolder(binding.root)
@@ -186,6 +188,16 @@ class OrderAdapter(
         holder.binding.btnReadyOrder.visibility = if (order.source == "web") android.view.View.VISIBLE else android.view.View.GONE
         holder.binding.btnReadyOrder.text = if (order.ready) "✅ Prêt" else "📲 Prêt"
         holder.binding.btnReadyOrder.setOnClickListener { onReady(order) }
+
+        // Rangée « paiement » : seulement pour les commandes en ligne.
+        holder.binding.llPayRow.visibility = if (order.source == "web") android.view.View.VISIBLE else android.view.View.GONE
+        holder.binding.btnPayDone.text = if (order.paid) "✅ Payé" else "💰 Payé ?"
+        holder.binding.btnPayDone.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            android.graphics.Color.parseColor(if (order.paid) "#2E7D32" else "#757575")
+        )
+        holder.binding.btnPayOpen.setOnClickListener { onPay(order, "open") }
+        holder.binding.btnPaySend.setOnClickListener { onPay(order, "send") }
+        holder.binding.btnPayDone.setOnClickListener { onPay(order, "paid") }
 
         holder.binding.btnCancelOrder.setOnClickListener { onCancel(order) }
         holder.binding.btnTakeOrder.setOnClickListener { onTake(order) }

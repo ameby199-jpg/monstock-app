@@ -74,5 +74,44 @@
                 android:backgroundTint="@color/accent" />
 
         </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/llPayRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="6dp"
+            android:visibility="gone">
+
+            <Button
+                android:id="@+id/btnPayOpen"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="💳 Lien Wave"
+                android:textSize="12sp"
+                android:backgroundTint="#00A6E4"
+                android:layout_marginEnd="6dp" />
+
+            <Button
+                android:id="@+id/btnPaySend"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="📤 Envoyer"
+                android:textSize="12sp"
+                android:backgroundTint="#25D366"
+                android:layout_marginEnd="6dp" />
+
+            <Button
+                android:id="@+id/btnPayDone"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="💰 Payé ?"
+                android:textSize="12sp"
+                android:backgroundTint="#757575" />
+
+        </LinearLayout>
     </LinearLayout>
 </androidx.cardview.widget.CardView>

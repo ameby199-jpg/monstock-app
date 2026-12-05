@@ -75,7 +75,7 @@ class SaleAdapter(private var items: List<SaleListItem>) : RecyclerView.Adapter<
                         r.binding.tvSaleDetails.text = r.binding.tvSaleDetails.text.toString() + "\n   ↳ " + sale.options
                     }
                 }
-                r.binding.tvSalePayment.text = sale.paymentMethod
+                r.binding.tvSalePayment.text = (if (sale.paid) "✅ " else "") + sale.paymentMethod
 
                 val colorRes = when (sale.paymentMethod) {
                     "Orange Money" -> R.color.orange_money

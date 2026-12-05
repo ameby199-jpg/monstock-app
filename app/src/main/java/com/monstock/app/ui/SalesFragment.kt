@@ -138,6 +138,7 @@ class SalesFragment : Fragment() {
                     customerName = g.firstOrNull { it.customerName.isNotBlank() }?.customerName ?: "",
                     customerPhone = g.firstOrNull { it.customerPhone.isNotBlank() }?.customerPhone ?: "",
                     note = g.firstOrNull { it.note.isNotBlank() }?.note ?: "",
+                    paid = g.all { it.paid },
                     members = g.reversed()
                 )
             }
