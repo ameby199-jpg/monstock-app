@@ -181,6 +181,7 @@ class FirebaseRepo(private val shopCode: String) {
                         customerPhone = d.getString("customerPhone") ?: "",
                         note = d.getString("note") ?: "",
                         options = d.getString("options") ?: "",
+                        paid = d.getBoolean("paid") ?: false,
                         ownerId = shopCode
                     )
                 }
@@ -259,7 +260,8 @@ class FirebaseRepo(private val shopCode: String) {
                         note = d.getString("note") ?: "",
                         source = d.getString("source") ?: "",
                         onlineId = d.getString("onlineId") ?: "",
-                        ready = d.getBoolean("ready") ?: false
+                        ready = d.getBoolean("ready") ?: false,
+                        paid = d.getBoolean("paid") ?: false
                     )
                 }
                 onChange(list)
@@ -330,7 +332,8 @@ class FirebaseRepo(private val shopCode: String) {
                 "customerName" to order.customerName,
                 "customerPhone" to order.customerPhone,
                 "note" to order.note,
-                "options" to line.options
+                "options" to line.options,
+                "paid" to order.paid
             )
             shopDoc().collection("sales").add(sale)
                 .addOnFailureListener { e -> onError(e.localizedMessage ?: "Échec de l'enregistrement de la vente") }
@@ -508,7 +511,29 @@ class FirebaseRepo(private val shopCode: String) {
             "${it.quantity} × ${it.productName}" + if (it.options.isNotBlank()) " (${it.options})" else ""
         }
         catalogDoc(pid).collection("status").document(order.onlineId)
-            .set(hashMapOf("state" to state, "updatedAt" to System.currentTimeMillis(), "total" to total, "lines" to lines))
+            .set(
+                hashMapOf("state" to state, "updatedAt" to System.currentTimeMillis(), "total" to total, "lines" to lines, "paid" to order.paid),
+                SetOptions.merge()
+            )
+    }
+
+    /** Le commerçant a vérifié le paiement : la commande est marquée payée, et le client le voit sur sa page. */
+    fun setOrderPaid(order: Order, paid: Boolean) {
+        shopDoc().collection("orders").document(order.id).update("paid", paid)
+        val pid = publicId ?: return
+        if (order.source != "web" || order.onlineId.isBlank()) return
+        val total = order.items.sumOf { it.unitPrice * it.quantity }
+        val lines = order.items.map {
+            "${it.quantity} × ${it.productName}" + if (it.options.isNotBlank()) " (${it.options})" else ""
+        }
+        catalogDoc(pid).collection("status").document(order.onlineId)
+            .set(
+                hashMapOf(
+                    "state" to (if (order.ready) "ready" else "received"),
+                    "paid" to paid, "updatedAt" to System.currentTimeMillis(), "total" to total, "lines" to lines
+                ),
+                SetOptions.merge()
+            )
     }
 
     /** Bouton « Prêt » : le client voit « Votre commande est prête » sur sa page, et la commande est marquée. */
@@ -642,6 +667,13 @@ class FirebaseRepo(private val shopCode: String) {
         shopDoc().collection("ingredients").document(ingredientId)
             .update("achatDuJour", achatDuJour)
             .addOnFailureListener { e -> onError(e.localizedMessage ?: "Échec de la mise à jour") }
+    }
+
+    /** Renommer un produit de l'Inventaire, à tout moment. */
+    fun updateIngredientName(ingredientId: String, name: String, onError: (String) -> Unit = {}) {
+        shopDoc().collection("ingredients").document(ingredientId)
+            .update("name", name)
+            .addOnFailureListener { e -> onError(e.localizedMessage ?: "Échec du renommage") }
     }
 
     fun deleteIngredient(ingredientId: String, onError: (String) -> Unit = {}) {

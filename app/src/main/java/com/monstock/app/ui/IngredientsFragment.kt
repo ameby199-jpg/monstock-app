@@ -27,6 +27,7 @@ import com.monstock.app.util.CurrencyFormatter
 import com.monstock.app.util.DeleteGuard
 import com.monstock.app.util.FirebaseRepo
 import com.monstock.app.util.ShopPrefs
+import com.monstock.app.util.TableZoom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -42,6 +43,11 @@ class IngredientsFragment : Fragment() {
 
     // Liste la plus récente reçue du listener, utilisée par le bouton ⛓️ pour reporter les stocks.
     private var currentIngredients: List<Ingredient> = emptyList()
+
+    // Zoom de l'affichage et historique (⛓️) servant au calcul « TTC d'hier ».
+    private var zoom = 1f
+    private var historyEntries: List<IngredientHistoryEntry> = emptyList()
+    private var lastHistoryLoad = 0L
 
     private val dateFormat = SimpleDateFormat("dd/MM/yyyy 'à' HH:mm", Locale.FRANCE)
 
@@ -84,6 +90,7 @@ class IngredientsFragment : Fragment() {
                     stockActuelRef = ingredient.stockActuel
                 ) { value -> repo.updateAchatDuJour(ingredient.id, value) { msg -> toastError(msg) } }
             },
+            onRename = { showRenameDialog(it) },
             onEditNouveauStock = { ingredient ->
                 showQuickEditDialog(
                     title = "Nouveau stock : ${ingredient.name}",
@@ -94,12 +101,33 @@ class IngredientsFragment : Fragment() {
         )
         binding.recyclerView.layoutManager = LinearLayoutManager(requireContext())
         binding.recyclerView.adapter = adapter
+        // Fluidité : pas d'animations sur chaque mise à jour, lignes gardées en réserve, taille connue d'avance.
+        binding.recyclerView.itemAnimator = null
+        binding.recyclerView.setHasFixedSize(true)
+        binding.recyclerView.setItemViewCacheSize(20)
+
+        // Zoom : 🔍− pour tout voir d'un coup, 🔍+ pour agrandir. Le réglage est mémorisé.
+        val prefs = requireContext().getSharedPreferences("inventory_prefs", android.content.Context.MODE_PRIVATE)
+        zoom = prefs.getFloat("zoom", 1f)
+        val changeZoom = { dir: Int ->
+            val steps = TableZoom.STEPS
+            val idx = steps.indexOfFirst { it >= zoom - 0.001f }.let { if (it < 0) steps.size - 1 else it }
+            zoom = steps[(idx + dir).coerceIn(0, steps.size - 1)]
+            prefs.edit().putFloat("zoom", zoom).apply()
+            applyZoom()
+        }
+        binding.btnZoomOut.setOnClickListener { changeZoom(-1) }
+        binding.btnZoomIn.setOnClickListener { changeZoom(1) }
+        applyZoom()
+        loadHistory()
 
         binding.fabAdd.setOnClickListener { showAddDialog() }
 
         listener = repo.listenIngredients { ingredients ->
             currentIngredients = ingredients
             adapter.updateData(ingredients)
+            // Après un ⛓️ (ou toutes les 20 secondes au plus), on relit l'historique pour « TTC d'hier ».
+            if (System.currentTimeMillis() - lastHistoryLoad > 20_000) loadHistory()
             binding.tvEmpty.visibility = if (ingredients.isEmpty()) View.VISIBLE else View.GONE
             updateTotals(ingredients)
         }
@@ -415,6 +443,8 @@ class IngredientsFragment : Fragment() {
             binding.tvTotalChiffres.text = "Chiffres : − ${CurrencyFormatter.format(abs(totalChiffres))}"
             binding.tvTotalChiffres.setTextColor(android.graphics.Color.parseColor("#FFCDD2"))
         }
+    
+        renderGoods(ingredients)
     }
 
     private fun showAddDialog() {
@@ -435,21 +465,143 @@ class IngredientsFragment : Fragment() {
     }
 
     private fun showEditDialog(ingredient: Ingredient) {
-        val dialogBinding = DialogEditQuantityBinding.inflate(layoutInflater)
-        dialogBinding.etPrice.setText(ingredient.price.toString())
-        dialogBinding.etStockActuel.setText(ingredient.stockActuel.toString())
-        dialogBinding.etAchatDuJour.setText(ingredient.achatDuJour.toString())
-        AlertDialog.Builder(requireContext())
-            .setTitle(ingredient.name)
-            .setView(dialogBinding.root)
+        val ctx = requireContext()
+        val density = resources.displayMetrics.density
+        fun field(label: String, value: String, numeric: Boolean): Pair<LinearLayout, EditText> {
+            val input = EditText(ctx).apply {
+                setText(value)
+                setSingleLine()
+                if (numeric) inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                setSelectAllOnFocus(true)
+            }
+            val box = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, (6 * density).toInt(), 0, 0)
+                addView(TextView(ctx).apply { text = label; textSize = 12f })
+                addView(input)
+            }
+            return box to input
+        }
+        val (nameBox, nameInput) = field("Nom du produit", ingredient.name, false)
+        val (priceBox, priceInput) = field("Prix unitaire", ingredient.price.toString(), true)
+        val (stockBox, stockInput) = field("Stock actuel (FCFA)", ingredient.stockActuel.toString(), true)
+        val (achatBox, achatInput) = field("Achat du jour (FCFA)", ingredient.achatDuJour.toString(), true)
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = (20 * density).toInt()
+            setPadding(p, (8 * density).toInt(), p, 0)
+            addView(nameBox); addView(priceBox); addView(stockBox); addView(achatBox)
+        }
+        AlertDialog.Builder(ctx)
+            .setTitle("Modifier le produit")
+            .setView(root)
             .setPositiveButton(R.string.save) { _, _ ->
-                val price = dialogBinding.etPrice.text.toString().toDoubleOrNull() ?: ingredient.price
-                val stockActuel = dialogBinding.etStockActuel.text.toString().toDoubleOrNull() ?: ingredient.stockActuel
-                val achat = dialogBinding.etAchatDuJour.text.toString().toDoubleOrNull() ?: 0.0
+                val newName = nameInput.text.toString().trim()
+                if (newName.isNotEmpty() && newName != ingredient.name) {
+                    repo.updateIngredientName(ingredient.id, newName) { msg -> toastError(msg) }
+                }
+                val price = priceInput.text.toString().toDoubleOrNull() ?: ingredient.price
+                val stockActuel = stockInput.text.toString().toDoubleOrNull() ?: ingredient.stockActuel
+                val achat = achatInput.text.toString().toDoubleOrNull() ?: 0.0
                 repo.updateIngredient(ingredient.id, price, stockActuel, achat) { msg -> toastError(msg) }
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
+    }
+
+    /** Renommer rapidement un produit en touchant son nom dans le tableau. */
+    private fun showRenameDialog(ingredient: Ingredient) {
+        val ctx = requireContext()
+        val density = resources.displayMetrics.density
+        val input = EditText(ctx).apply {
+            setText(ingredient.name)
+            setSingleLine()
+            setSelectAllOnFocus(true)
+        }
+        val box = LinearLayout(ctx).apply {
+            setPadding((20 * density).toInt(), (8 * density).toInt(), (20 * density).toInt(), 0)
+            addView(input, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        AlertDialog.Builder(ctx)
+            .setTitle("Renommer le produit")
+            .setView(box)
+            .setPositiveButton(R.string.save) { _, _ ->
+                val newName = input.text.toString().trim()
+                if (newName.isNotEmpty() && newName != ingredient.name) {
+                    repo.updateIngredientName(ingredient.id, newName) { msg -> toastError(msg) }
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun applyZoom() {
+        val d = resources.displayMetrics.density
+        TableZoom.apply(binding.headerRow.root, zoom, 12f, 8f, 0f)
+        val pad = (10 * zoom * d).toInt()
+        binding.headerRow.root.setPadding(0, pad, 0, pad)
+        val lp = binding.recyclerView.layoutParams
+        lp.width = (TableZoom.BASE_TOTAL_DP * zoom * d).toInt()
+        binding.recyclerView.layoutParams = lp
+        adapter.zoom = zoom
+    }
+
+    private fun loadHistory() {
+        lastHistoryLoad = System.currentTimeMillis()
+        repo.getIngredientHistory(
+            onResult = { entries ->
+                historyEntries = entries
+                if (_binding != null) renderGoods(currentIngredients)
+            },
+            onError = { }
+        )
+    }
+
+    // ---------- Marchandises (tout sauf l'argent) : TTC d'aujourd'hui et d'hier ----------
+
+    /** Les lignes « argent » (argent, argent élec, argent orange mny...) ne sont pas des marchandises. */
+    private fun isCash(name: String): Boolean {
+        val n = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}+"), "").trim().lowercase()
+        return n.startsWith("argent")
+    }
+
+    private fun renderGoods(ingredients: List<Ingredient>) {
+        if (_binding == null) return
+        val goods = ingredients.filterNot { isCash(it.name) }
+        val stock = goods.sumOf { it.stockActuel }
+        val achat = goods.sumOf { it.achatDuJour }
+        val nouveau = goods.sumOf { it.nouveauStock }
+        val fmt = { v: Double -> CurrencyFormatter.format(v) }
+
+        val sb = StringBuilder()
+        sb.append("<b>📦 MARCHANDISES</b><br><small>(sans l'argent)</small><br>")
+        // Les achats du jour s'ajoutent automatiquement aux marchandises d'aujourd'hui.
+        sb.append("<small>TTC aujourd'hui</small><br><b>${fmt(stock + achat)}</b><br><small>dont achats : ${fmt(achat)}</small><br>")
+
+        val last = historyEntries.maxByOrNull { it.timestamp }
+        if (last != null) {
+            val lastGoods = last.items.filterNot { isCash(it.name) }
+            val lStock = lastGoods.sumOf { it.stockActuel }
+            val lAchat = lastGoods.sumOf { it.achatDuJour }
+            val cal = java.util.Calendar.getInstance()
+            cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+            val dayFmt = SimpleDateFormat("yyyyMMdd", Locale.FRANCE)
+            val isYesterday = dayFmt.format(Date(last.timestamp)) == dayFmt.format(cal.time)
+            val label = if (isYesterday) "TTC hier" else "TTC du ${SimpleDateFormat("dd/MM", Locale.FRANCE).format(Date(last.timestamp))}"
+            sb.append("<small>$label</small><br><b>${fmt(lStock + lAchat)}</b><br><small>dont achats : ${fmt(lAchat)}</small><br>")
+        } else {
+            sb.append("<small>TTC hier</small><br><b>—</b><br>")
+        }
+        // Les produits ajoutés au « Nouveau stock » forment les nouvelles marchandises.
+        sb.append("<small>Nouvelles marchandises</small><br><b>${fmt(nouveau)}</b>")
+        val html = sb.toString()
+        binding.tvGoods.text = if (android.os.Build.VERSION.SDK_INT >= 24) {
+            android.text.Html.fromHtml(html, android.text.Html.FROM_HTML_MODE_LEGACY)
+        } else {
+            @Suppress("DEPRECATION")
+            android.text.Html.fromHtml(html)
+        }
     }
 
     /** Édition rapide en appuyant directement sur une colonne du tableau (Stock actuel, Achat du jour, Nouveau stock). */
