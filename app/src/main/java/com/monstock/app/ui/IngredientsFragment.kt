@@ -122,6 +122,9 @@ class IngredientsFragment : Fragment() {
         loadHistory()
 
         binding.fabAdd.setOnClickListener { showAddDialog() }
+        // Détail des marchandises dépensées, produit par produit, jour par jour.
+        binding.btnGoodsDetail.setOnClickListener { openGoodsDetails() }
+        binding.tvGoods.setOnClickListener { openGoodsDetails() }
 
         listener = repo.listenIngredients { ingredients ->
             currentIngredients = ingredients
@@ -566,6 +569,143 @@ class IngredientsFragment : Fragment() {
         return n.startsWith("argent")
     }
 
+    // ---------- Détail des marchandises dépensées : produit par produit, jour par jour ----------
+
+    private fun openGoodsDetails() {
+        // On relit l'historique (⛓️) pour avoir toutes les journées validées.
+        repo.getIngredientHistory(
+            onResult = { entries ->
+                historyEntries = entries
+                if (_binding != null) showGoodsDetailDialog()
+            },
+            onError = { msg -> toastError(msg) }
+        )
+    }
+
+    private fun showGoodsDetailDialog() {
+        val ctx = requireContext()
+        val density = resources.displayMetrics.density
+        val dateFmt = SimpleDateFormat("EEEE dd/MM/yyyy", Locale.FRENCH)
+        fun num(v: Double) = CurrencyFormatter.format(v).replace(Regex("\\s*FCFA"), "").trim()
+
+        // Page 0 = aujourd'hui (en cours), puis chaque journée validée avec ⛓️, de la plus récente à la plus ancienne.
+        val titles = mutableListOf("Aujourd'hui (en cours)")
+        val pages = mutableListOf(
+            currentIngredients.filterNot { isCash(it.name) }.map { GoodsRow(it.name, it.stockActuel, it.achatDuJour, it.nouveauStock) }
+        )
+        historyEntries.sortedByDescending { it.timestamp }.forEach { e ->
+            titles.add(dateFmt.format(Date(e.timestamp)).replaceFirstChar { it.uppercase() })
+            pages.add(e.items.filterNot { isCash(it.name) }.map { GoodsRow(it.name, it.stockActuel, it.achatDuJour, it.nouveauStock) })
+        }
+
+        var index = 0
+        var render: () -> Unit = {}
+
+        fun label(value: String, size: Float, color: String, bold: Boolean = false) = TextView(ctx).apply {
+            text = value
+            textSize = size
+            setTextColor(android.graphics.Color.parseColor(color))
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        fun card() = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (6 * density).toInt() }
+            setPadding((12 * density).toInt(), (10 * density).toInt(), (12 * density).toInt(), (10 * density).toInt())
+            setBackgroundColor(android.graphics.Color.parseColor("#F2F2F2"))
+        }
+
+        val older = label("◀", 24f, "#FFFFFF", true).apply {
+            gravity = android.view.Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams((56 * density).toInt(), (48 * density).toInt())
+        }
+        val newer = label("▶", 24f, "#FFFFFF", true).apply {
+            gravity = android.view.Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams((56 * density).toInt(), (48 * density).toInt())
+        }
+        val title = label("", 15f, "#FFFFFF", true).apply {
+            gravity = android.view.Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val nav = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(older); addView(title); addView(newer)
+        }
+        val counter = label("", 12f, "#BBBBBB").apply { gravity = android.view.Gravity.CENTER }
+        val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = (16 * density).toInt()
+            setPadding(p, p / 2, p, 0)
+            addView(nav); addView(counter)
+            addView(list.apply { setPadding(0, (8 * density).toInt(), 0, (12 * density).toInt()) })
+        }
+
+        older.setOnClickListener { if (index < pages.size - 1) { index++; render() } }
+        newer.setOnClickListener { if (index > 0) { index--; render() } }
+
+        render = {
+            title.text = titles[index]
+            counter.text = "${index + 1} / ${pages.size}  •  ◀ jours précédents · jours suivants ▶"
+            older.alpha = if (index < pages.size - 1) 1f else 0.25f
+            newer.alpha = if (index > 0) 1f else 0.25f
+            list.removeAllViews()
+
+            val rows = pages[index].filter { it.stock != 0.0 || it.achat != 0.0 || it.nouveau != 0.0 }
+                .sortedByDescending { it.depense }
+            val ttc = rows.sumOf { it.stock + it.achat }
+            val newStock = rows.sumOf { it.nouveau }
+            val spent = rows.sumOf { it.depense }
+
+            val summary = card()
+            if (rows.isEmpty()) {
+                summary.addView(label(
+                    if (index == 0 && historyEntries.isEmpty()) "Rien à afficher. Appuie sur ⛓️ en fin de journée pour garder le détail de chaque jour."
+                    else "Aucun produit ce jour-là.", 14f, "#666666"
+                ))
+            } else {
+                summary.addView(label("Marchandises dépensées : ${CurrencyFormatter.format(spent)}", 16f, "#EF6C00", true))
+                summary.addView(label("Stock actuel + achats : ${CurrencyFormatter.format(ttc)}", 13f, "#444444"))
+                summary.addView(label("Nouveau stock : ${CurrencyFormatter.format(newStock)}", 13f, "#444444"))
+                if (index == 0 && rows.any { it.nouveau == 0.0 && it.stock + it.achat > 0.0 }) {
+                    summary.addView(label(
+                        "⚠️ Journée en cours : les produits sans nouveau stock comptent comme entièrement dépensés. Remplis le nouveau stock pour des chiffres justes.",
+                        12f, "#C62828"
+                    ))
+                }
+            }
+            list.addView(summary)
+
+            rows.forEach { r ->
+                val c = card()
+                c.addView(label(r.name, 15f, "#222222", true))
+                c.addView(label("Stock ${num(r.stock)} + Achat ${num(r.achat)} − Nouveau ${num(r.nouveau)}", 13f, "#555555"))
+                val d = r.depense
+                c.addView(
+                    when {
+                        d > 0.0 -> label("= ${CurrencyFormatter.format(d)} dépensé", 14f, "#EF6C00", true)
+                        d < 0.0 -> label("Stock en hausse de ${CurrencyFormatter.format(-d)}", 14f, "#1565C0", true)
+                        else -> label("Rien dépensé", 14f, "#777777", true)
+                    }
+                )
+                list.addView(c)
+            }
+            list.addView(label("Dépensé = stock actuel + achat du jour − nouveau stock (argent exclu).", 12f, "#BBBBBB").apply {
+                setPadding(0, (4 * density).toInt(), 0, 0)
+            })
+        }
+        render()
+
+        val scroll = android.widget.ScrollView(ctx).apply { addView(root) }
+        AlertDialog.Builder(ctx)
+            .setTitle("📦 Dépenses par produit")
+            .setView(scroll)
+            .setPositiveButton("Fermer", null)
+            .show()
+    }
+
     private fun renderGoods(ingredients: List<Ingredient>) {
         if (_binding == null) return
         val goods = ingredients.filterNot { isCash(it.name) }
@@ -575,7 +715,7 @@ class IngredientsFragment : Fragment() {
         val fmt = { v: Double -> CurrencyFormatter.format(v) }
 
         val sb = StringBuilder()
-        sb.append("<b>📦 MARCHANDISES</b><br><small>(sans l'argent)</small><br>")
+        sb.append("<b>📦 MARCHANDISES</b><br><small>(sans l'argent • touche = détail)</small><br>")
         // Les achats du jour s'ajoutent automatiquement aux marchandises d'aujourd'hui.
         sb.append("<small>TTC aujourd'hui</small><br><b>${fmt(stock + achat)}</b><br><small>dont achats : ${fmt(achat)}</small><br>")
 
@@ -584,12 +724,13 @@ class IngredientsFragment : Fragment() {
             val lastGoods = last.items.filterNot { isCash(it.name) }
             val lStock = lastGoods.sumOf { it.stockActuel }
             val lAchat = lastGoods.sumOf { it.achatDuJour }
+            val lNouveau = lastGoods.sumOf { it.nouveauStock }
             val cal = java.util.Calendar.getInstance()
             cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
             val dayFmt = SimpleDateFormat("yyyyMMdd", Locale.FRANCE)
             val isYesterday = dayFmt.format(Date(last.timestamp)) == dayFmt.format(cal.time)
             val label = if (isYesterday) "TTC hier" else "TTC du ${SimpleDateFormat("dd/MM", Locale.FRANCE).format(Date(last.timestamp))}"
-            sb.append("<small>$label</small><br><b>${fmt(lStock + lAchat)}</b><br><small>dont achats : ${fmt(lAchat)}</small><br>")
+            sb.append("<small>$label</small><br><b>${fmt(lStock + lAchat)}</b><br><small>dont achats : ${fmt(lAchat)}</small><br><small>dépensé : ${fmt(lStock + lAchat - lNouveau)}</small><br>")
         } else {
             sb.append("<small>TTC hier</small><br><b>—</b><br>")
         }
@@ -644,4 +785,9 @@ class IngredientsFragment : Fragment() {
         listener?.remove()
         _binding = null
     }
+}
+
+/** Une ligne du détail des marchandises : dépensé = stock actuel + achat du jour − nouveau stock. */
+private data class GoodsRow(val name: String, val stock: Double, val achat: Double, val nouveau: Double) {
+    val depense: Double get() = stock + achat - nouveau
 }
