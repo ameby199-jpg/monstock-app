@@ -110,7 +110,7 @@ input[type=text],input[type=tel],textarea{width:100%;padding:13px;border-radius:
     <label for="name">Votre nom</label>
     <input id="name" name="name" type="text" autocomplete="name" maxlength="60" placeholder="Ex : Mamadou">
     <label for="phone">Votre numéro WhatsApp</label>
-    <input id="phone" name="tel" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="Ex : 224 6xx xx xx xx">
+    <input id="phone" name="tel" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="Ex : 77 123 45 67">
   </form>
   <label>Paiement prévu</label>
   <div class="pay">
@@ -196,7 +196,9 @@ $("clientForm").addEventListener("submit", e => e.preventDefault());
 // Numéro au format international (WhatsApp) : on ajoute l'indicatif pays si le numéro est local.
 function normPhone(raw){
   let d = String(raw).replace(/\D/g, "").replace(/^00/, "");
-  const cc = String(cfg.countryCode || "").replace(/\D/g, "");
+  // Sénégal (221) par défaut ; un ancien réglage « 224 » (Guinée) est ignoré.
+  let cc = String(cfg.countryCode || "").replace(/\D/g, "");
+  if (!cc || cc === "224") cc = "221";
   if (cc && d.length <= 9) d = cc + d;
   return d;
 }
@@ -254,7 +256,8 @@ function renderOrders(){
     card.className = "ord " + (st === "ready" ? "ready" : (finished(st) ? "" : "active"));
     const s = document.createElement("div"); s.className = "st";
     s.textContent = st === "ready" ? "✅ Prête : " + ((o.lines || []).join(", ") || "votre commande") + " — venez la récupérer !"
-      : st === "received" ? "👨‍🍳 Reçue, en préparation…"
+      : st === "taken" ? "✅ Prise en charge : nous préparons votre commande"
+      : st === "received" ? "📥 Reçue, en attente de prise en charge"
       : st === "cancelled" ? "❌ Annulée"
       : st === "done" ? "🎉 Remise. Merci !"
       : "⏳ Envoyée, en attente de la boutique…";
@@ -270,6 +273,11 @@ function renderOrders(){
       const bt = document.createElement("button"); bt.textContent = "Effacer";
       bt.onclick = () => { history = history.filter(x => x.id !== o.id); saveHist(); renderOrders(); };
       card.appendChild(bt);
+    }
+    if (st === "ready") {
+      const got = document.createElement("button"); got.textContent = "✅ J'ai récupéré ma commande";
+      got.onclick = () => { o.state = "done"; saveHist(); if (unsubs[o.id]) unsubs[o.id](); renderOrders(); };
+      card.appendChild(got);
     }
     box.appendChild(card);
   });

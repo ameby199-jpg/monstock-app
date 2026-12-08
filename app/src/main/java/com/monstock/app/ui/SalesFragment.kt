@@ -57,7 +57,7 @@ class SalesFragment : Fragment() {
         BackgroundPrefs.applyBackground(requireContext(), "sales", binding.ivBackground)
         binding.btnChangeBackground.setOnClickListener { pickBackground.launch("image/*") }
 
-        adapter = SaleAdapter(emptyList())
+        adapter = SaleAdapter(emptyList(), onRowClick = { onSaleClicked(it) })
         binding.recyclerViewSales.layoutManager = LinearLayoutManager(requireContext())
         binding.recyclerViewSales.adapter = adapter
 
@@ -108,6 +108,52 @@ class SalesFragment : Fragment() {
             result.add(SaleListItem.Row(sale))
         }
         return result
+    }
+
+    /** Touche une vente issue d'une commande en ligne : envoyer « Prêt » (reçu) ou « prise en charge » au client. */
+    private fun onSaleClicked(sale: Sale) {
+        val members = if (sale.members.size > 1) sale.members else listOf(sale)
+        val online = members.firstOrNull { it.onlineId.isNotBlank() } ?: return
+        val ctx = context ?: return
+        val digits = sale.customerPhone.filter { it.isDigit() }
+        val lines = members.map { com.monstock.app.util.ClientMessages.Line(it.quantity, it.productName, it.options, it.total) }
+        val total = members.sumOf { it.total }
+        val number = com.monstock.app.util.ClientMessages.orderNumber(online.onlineId, online.id)
+        fun open(msg: String) {
+            if (digits.length < 8) {
+                android.widget.Toast.makeText(ctx, "Pas de numéro WhatsApp pour ce client", android.widget.Toast.LENGTH_LONG).show()
+                return
+            }
+            try {
+                startActivity(
+                    android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse("https://wa.me/$digits?text=" + android.net.Uri.encode(msg))
+                    )
+                )
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(ctx, "WhatsApp introuvable sur ce téléphone", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+        androidx.appcompat.app.AlertDialog.Builder(ctx)
+            .setTitle(sale.customerName.ifBlank { "Commande en ligne" })
+            .setItems(arrayOf("📲 Prêt : envoyer le reçu au client", "✅ Envoyer « prise en charge »")) { _, i ->
+                if (i == 0) {
+                    repo.markSalesState(members, "ready")
+                    open(
+                        com.monstock.app.util.ClientMessages.ready(
+                            sale.customerName, number,
+                            if (sale.orderTimestamp > 0) sale.orderTimestamp else sale.timestamp,
+                            lines, total, sale.paymentMethod, members.all { it.paid }, sale.note
+                        )
+                    )
+                } else {
+                    repo.markSalesState(members, "taken")
+                    open(com.monstock.app.util.ClientMessages.taken(sale.customerName, number, lines, total))
+                }
+            }
+            .setNegativeButton("Fermer", null)
+            .show()
     }
 
     /**

@@ -594,6 +594,26 @@ class SellFragment : Fragment() {
                             "✅ Achat réalisé : $summary",
                             android.widget.Toast.LENGTH_LONG
                         ).show()
+                        // Commande en ligne : le client reçoit « prise en charge » (WhatsApp prêt à envoyer).
+                        val digits = order.customerPhone.filter { it.isDigit() }
+                        if (order.source == "web" && digits.length >= 8) {
+                            val lines = order.items.map {
+                                com.monstock.app.util.ClientMessages.Line(it.quantity, it.productName, it.options, it.unitPrice * it.quantity)
+                            }
+                            val msg = com.monstock.app.util.ClientMessages.taken(
+                                order.customerName,
+                                com.monstock.app.util.ClientMessages.orderNumber(order.onlineId, order.id),
+                                lines, orderTotal(order)
+                            )
+                            try {
+                                startActivity(
+                                    android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW,
+                                        Uri.parse("https://wa.me/$digits?text=" + Uri.encode(msg))
+                                    )
+                                )
+                            } catch (e: Exception) { /* WhatsApp introuvable */ }
+                        }
                     }
                 )
             }

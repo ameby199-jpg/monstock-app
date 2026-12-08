@@ -182,6 +182,8 @@ class FirebaseRepo(private val shopCode: String) {
                         note = d.getString("note") ?: "",
                         options = d.getString("options") ?: "",
                         paid = d.getBoolean("paid") ?: false,
+                        onlineId = d.getString("onlineId") ?: "",
+                        ready = d.getBoolean("ready") ?: false,
                         ownerId = shopCode
                     )
                 }
@@ -333,7 +335,9 @@ class FirebaseRepo(private val shopCode: String) {
                 "customerPhone" to order.customerPhone,
                 "note" to order.note,
                 "options" to line.options,
-                "paid" to order.paid
+                "paid" to order.paid,
+                "onlineId" to order.onlineId,
+                "ready" to order.ready
             )
             shopDoc().collection("sales").add(sale)
                 .addOnFailureListener { e -> onError(e.localizedMessage ?: "Échec de l'enregistrement de la vente") }
@@ -344,7 +348,8 @@ class FirebaseRepo(private val shopCode: String) {
 
         shopDoc().collection("orders").document(order.id).delete()
             .addOnFailureListener { e -> onError(e.localizedMessage ?: "Échec de la suppression de la commande") }
-        setOnlineStatus(order, "done")
+        // « Prendre » = prise en charge (le client le voit) ; si la commande était déjà prête, elle le reste.
+        setOnlineStatus(order, if (order.ready) "ready" else "taken")
 
         onSuccess()
     }
@@ -515,6 +520,30 @@ class FirebaseRepo(private val shopCode: String) {
                 hashMapOf("state" to state, "updatedAt" to System.currentTimeMillis(), "total" to total, "lines" to lines, "paid" to order.paid),
                 SetOptions.merge()
             )
+    }
+
+    /**
+     * Depuis Ventes : change l'état d'une commande en ligne déjà prise (« taken » ou « ready »),
+     * que le client voit sur sa page.
+     */
+    fun markSalesState(sales: List<Sale>, state: String) {
+        val first = sales.firstOrNull { it.onlineId.isNotBlank() } ?: return
+        if (state == "ready") {
+            sales.forEach { shopDoc().collection("sales").document(it.id).update("ready", true) }
+        }
+        getPublicId { pid ->
+            if (pid == null) return@getPublicId
+            val total = sales.sumOf { it.total }
+            val lines = sales.map { "${it.quantity} × ${it.productName}" + if (it.options.isNotBlank()) " (${it.options})" else "" }
+            catalogDoc(pid).collection("status").document(first.onlineId)
+                .set(
+                    hashMapOf(
+                        "state" to state, "paid" to sales.all { it.paid },
+                        "updatedAt" to System.currentTimeMillis(), "total" to total, "lines" to lines
+                    ),
+                    SetOptions.merge()
+                )
+        }
     }
 
     /** Le commerçant a vérifié le paiement : la commande est marquée payée, et le client le voit sur sa page. */

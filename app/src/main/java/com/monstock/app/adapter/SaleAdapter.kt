@@ -15,7 +15,10 @@ import java.util.Locale
 private const val TYPE_HEADER = 0
 private const val TYPE_ROW = 1
 
-class SaleAdapter(private var items: List<SaleListItem>) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+class SaleAdapter(
+    private var items: List<SaleListItem>,
+    private val onRowClick: (com.monstock.app.model.Sale) -> Unit = {}
+) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     inner class HeaderVH(val binding: ItemSaleHeaderBinding) : RecyclerView.ViewHolder(binding.root)
     inner class RowVH(val binding: ItemSaleBinding) : RecyclerView.ViewHolder(binding.root)
@@ -76,6 +79,7 @@ class SaleAdapter(private var items: List<SaleListItem>) : RecyclerView.Adapter<
                     }
                 }
                 r.binding.tvSalePayment.text = (if (sale.paid) "✅ " else "") + sale.paymentMethod
+                r.binding.root.setOnClickListener { onRowClick(sale) }
 
                 val colorRes = when (sale.paymentMethod) {
                     "Orange Money" -> R.color.orange_money
