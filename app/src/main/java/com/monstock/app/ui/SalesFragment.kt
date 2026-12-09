@@ -24,6 +24,8 @@ import java.util.Date
 import java.util.Locale
 
 class SalesFragment : Fragment() {
+    private var salesRepo: FirebaseRepo? = null
+
 
     private var _binding: FragmentSalesBinding? = null
     private val binding get() = _binding!!
@@ -53,6 +55,7 @@ class SalesFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         val shopCode = ShopPrefs.getShopCode(requireContext()) ?: return
         val repo = FirebaseRepo(shopCode)
+        salesRepo = repo
 
         BackgroundPrefs.applyBackground(requireContext(), "sales", binding.ivBackground)
         binding.btnChangeBackground.setOnClickListener { pickBackground.launch("image/*") }
@@ -112,6 +115,7 @@ class SalesFragment : Fragment() {
 
     /** Touche une vente issue d'une commande en ligne : envoyer « Prêt » (reçu) ou « prise en charge » au client. */
     private fun onSaleClicked(sale: Sale) {
+        val repo = salesRepo ?: return
         val members = if (sale.members.size > 1) sale.members else listOf(sale)
         val online = members.firstOrNull { it.onlineId.isNotBlank() } ?: return
         val ctx = context ?: return
